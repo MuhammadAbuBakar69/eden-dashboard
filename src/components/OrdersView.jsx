@@ -1,0 +1,619 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Search,
+  RotateCcw,
+  Calendar,
+  ChevronLeft,
+  ChevronRight,
+  CheckCircle2,
+  Clock,
+  Download
+} from 'lucide-react';
+import { hasPermission } from '../data/rbac';
+import { formatCurrency, getOrderFinancials } from '../services/shopifyService';
+import ModalDialog from './ModalDialog';
+
+export default function OrdersView({
+  orders,
+  currentUser,
+  currency,
+  globalSearch,
+  datePreset,
+  startDate,
+  endDate,
+  onApplyDatePreset,
+  onSetStartDate,
+  onSetEndDate,
+  onUpdateOrderStatus,
+  onExportOrders
+}) {
+  const [search, setSearch] = useState('');
+  const [provinceFilter, setProvinceFilter] = useState('');
+  const [cityFilter, setCityFilter] = useState('');
+  const [paymentFilter, setPaymentFilter] = useState('');
+  const [fulfillmentFilter, setFulfillmentFilter] = useState('');
+  const [page, setPage] = useState(0);
+  const [selectedOrder, setSelectedOrder] = useState(null);
+
+  const PAGE_SIZE = 20;
+  const canManageOrders = hasPermission(currentUser, 'manage_orders');
+  const canViewFinancials = hasPermission(currentUser, 'view_financials');
+  const canExport = hasPermission(currentUser, 'export_data');
+
+  const uniqueCities = useMemo(() => {
+    const map = new Map();
+    orders.forEach((o) => {
+      if (o.customer_city) {
+        const clean = o.customer_city.trim();
+        if (clean) {
+          const title = clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
+          map.set(title.toLowerCase(), title);
+        }
+      }
+    });
+    return Array.from(map.values()).sort();
+  }, [orders]);
+
+  const filteredOrders = useMemo(() => {
+    const q = (search || globalSearch || '').trim().toLowerCase();
+    return orders.filter((o) => {
+      if (q) {
+        const match =
+          String(o.order_number || '').toLowerCase().includes(q) ||
+          (o.customer_name || '').toLowerCase().includes(q) ||
+          (o.customer_phone || '').toLowerCase().includes(q) ||
+          (o.products_summary || '').toLowerCase().includes(q) ||
+          (o.customer_city || '').toLowerCase().includes(q);
+        if (!match) return false;
+      }
+      if (provinceFilter) {
+        const prov = (o.shipping_address?.province || o.full_address || '').toLowerCase();
+        if (!prov.includes(provinceFilter.toLowerCase())) return false;
+      }
+      if (cityFilter) {
+        if ((o.customer_city || '').trim().toLowerCase() !== cityFilter.toLowerCase()) return false;
+      }
+      if (paymentFilter === 'COD' && o.financial_status !== 'pending') return false;
+      if (paymentFilter === 'CC' && o.financial_status !== 'paid') return false;
+      if (fulfillmentFilter && (o.fulfillment_status || 'unfulfilled') !== fulfillmentFilter) return false;
+      return true;
+    });
+  }, [orders, search, globalSearch, provinceFilter, cityFilter, paymentFilter, fulfillmentFilter]);
+
+  const paginatedOrders = useMemo(() => {
+    const start = page * PAGE_SIZE;
+    return filteredOrders.slice(start, start + PAGE_SIZE);
+  }, [filteredOrders, page]);
+
+  const resetFilters = () => {
+    setSearch('');
+    setProvinceFilter('');
+    setCityFilter('');
+    setPaymentFilter('');
+    setFulfillmentFilter('');
+    onApplyDatePreset('all');
+    setPage(0);
+  };
+
+  const selectedFin = selectedOrder ? getOrderFinancials(selectedOrder) : null;
+
+  const badgeClass = (status) => {
+    const s = (status || '').toLowerCase();
+    if (s === 'paid' || s === 'fulfilled') return 'status-pill--success';
+    if (s === 'cancelled' || s === 'voided') return 'status-pill--danger';
+    return 'status-pill--warning';
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+      <div className="page-header">
+        <div>
+          <h1 className="page-header__title">Orders Management</h1>
+          <p className="page-header__subtitle">
+            Track fulfillment, customer delivery addresses, and order line items ({filteredOrders.length} orders)
+          </p>
+        </div>
+
+        {canExport && (
+          <button type="button" className="btn-emerald" onClick={() => onExportOrders(filteredOrders)}>
+            <Download size={14} /> Export Orders CSV
+          </button>
+        )}
+      </div>
+
+      {/* Date presets bar */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 10
+        }}
+      >
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+          {[
+            { id: 'all', label: 'All Time' },
+            { id: 'today', label: 'Today' },
+            { id: 'yesterday', label: 'Yesterday' },
+            { id: '7d', label: 'Last 7 Days' },
+            { id: '30d', label: 'Last 30 Days' }
+          ].map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => {
+                onApplyDatePreset(p.id);
+                setPage(0);
+              }}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 8,
+                border: datePreset === p.id ? '1px solid var(--emerald)' : '1px solid var(--border-default)',
+                background: datePreset === p.id ? 'var(--emerald-soft)' : '#FFFFFF',
+                color: datePreset === p.id ? 'var(--emerald)' : 'var(--text-secondary)',
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            background: '#FFFFFF',
+            padding: '6px 11px',
+            borderRadius: 9,
+            border: '1px solid var(--border-default)'
+          }}
+        >
+          <Calendar size={14} color="#64748B" />
+          <input
+            type="date"
+            aria-label="Start date"
+            value={startDate}
+            onChange={(e) => onSetStartDate(e.target.value)}
+            style={{ border: 'none', fontSize: 12, color: 'var(--text-primary)', outline: 'none' }}
+          />
+          <span style={{ color: '#94A3B8', fontSize: 11.5 }}>to</span>
+          <input
+            type="date"
+            aria-label="End date"
+            value={endDate}
+            onChange={(e) => onSetEndDate(e.target.value)}
+            style={{ border: 'none', fontSize: 12, color: 'var(--text-primary)', outline: 'none' }}
+          />
+        </div>
+      </div>
+
+      {/* Main Orders Surface Card */}
+      <div className="surface-card">
+        <div className="surface-card__header">
+          <h2 className="surface-card__title" id="orders-table-heading">
+            Order List
+          </h2>
+
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+            <label
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                background: '#F8FAFC',
+                border: '1px solid var(--border-default)',
+                borderRadius: 9,
+                padding: '6px 10px'
+              }}
+            >
+              <Search size={13} color="#94A3B8" />
+              <input
+                type="search"
+                placeholder="Order #, Name, Phone..."
+                value={search}
+                onChange={(e) => {
+                  setSearch(e.target.value);
+                  setPage(0);
+                }}
+                style={{ border: 'none', background: 'transparent', outline: 'none', fontSize: 12.5, width: 165 }}
+              />
+            </label>
+
+            <select
+              aria-label="Filter by province"
+              value={provinceFilter}
+              onChange={(e) => {
+                setProvinceFilter(e.target.value);
+                setPage(0);
+              }}
+              style={{ padding: '7px 10px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12.5, background: '#FFFFFF' }}
+            >
+              <option value="">All Provinces</option>
+              <option value="Punjab">Punjab</option>
+              <option value="Sindh">Sindh</option>
+              <option value="Khyber">KPK</option>
+              <option value="Balochistan">Balochistan</option>
+              <option value="Islamabad">Islamabad</option>
+            </select>
+
+            <select
+              aria-label="Filter by city"
+              value={cityFilter}
+              onChange={(e) => {
+                setCityFilter(e.target.value);
+                setPage(0);
+              }}
+              style={{ padding: '7px 10px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12.5, background: '#FFFFFF' }}
+            >
+              <option value="">All Cities</option>
+              {uniqueCities.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by payment status"
+              value={paymentFilter}
+              onChange={(e) => {
+                setPaymentFilter(e.target.value);
+                setPage(0);
+              }}
+              style={{ padding: '7px 10px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12.5, background: '#FFFFFF' }}
+            >
+              <option value="">All Payments</option>
+              <option value="COD">COD (Pending)</option>
+              <option value="CC">CC / Online Paid</option>
+            </select>
+
+            <select
+              aria-label="Filter by delivery status"
+              value={fulfillmentFilter}
+              onChange={(e) => {
+                setFulfillmentFilter(e.target.value);
+                setPage(0);
+              }}
+              style={{ padding: '7px 10px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12.5, background: '#FFFFFF' }}
+            >
+              <option value="">All Delivery</option>
+              <option value="fulfilled">Fulfilled</option>
+              <option value="unfulfilled">Unfulfilled</option>
+            </select>
+
+            <button
+              type="button"
+              onClick={resetFilters}
+              className="btn-outline"
+              style={{ color: '#DC2626', borderColor: '#FECACA', background: '#FEF2F2' }}
+            >
+              <RotateCcw size={13} /> Reset
+            </button>
+          </div>
+        </div>
+
+        <div className="table-wrapper" tabIndex={0} role="region" aria-labelledby="orders-table-heading">
+          <table className="core-table">
+            <thead>
+              <tr>
+                <th>Order #</th>
+                <th>Date</th>
+                <th>Customer</th>
+                <th>City</th>
+                <th>Products</th>
+                {canViewFinancials && <th>Shipping</th>}
+                {canViewFinancials && <th>Discount</th>}
+                {canViewFinancials && <th>Total</th>}
+                <th>Payment</th>
+                <th>Delivery</th>
+                {canManageOrders && <th>Action</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {paginatedOrders.map((order) => {
+                const fin = getOrderFinancials(order);
+                const isFulfilled = (order.fulfillment_status || 'unfulfilled') === 'fulfilled';
+                return (
+                  <tr
+                    key={order.id}
+                    onClick={() => setSelectedOrder(order)}
+                    style={{ cursor: 'pointer' }}
+                  >
+                    <td style={{ fontWeight: 700, color: 'var(--emerald)' }}>#{order.order_number}</td>
+                    <td style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      {order.created_at
+                        ? new Date(order.created_at).toLocaleDateString('en-US', {
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric'
+                          })
+                        : '—'}
+                    </td>
+                    <td>
+                      <div style={{ fontWeight: 600 }}>{order.customer_name}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        {order.customer_phone || 'No phone'}
+                      </div>
+                    </td>
+                    <td style={{ fontWeight: 500 }}>{order.customer_city || '—'}</td>
+                    <td
+                      style={{
+                        maxWidth: 220,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        color: 'var(--text-secondary)'
+                      }}
+                    >
+                      {order.products_summary || 'View items'}
+                    </td>
+                    {canViewFinancials && (
+                      <td>{fin.shipping > 0 ? formatCurrency(fin.shipping, currency) : 'Free'}</td>
+                    )}
+                    {canViewFinancials && (
+                      <td style={{ color: fin.discount > 0 ? '#DC2626' : '#94A3B8' }}>
+                        {fin.discount > 0 ? `-${formatCurrency(fin.discount, currency)}` : '—'}
+                      </td>
+                    )}
+                    {canViewFinancials && (
+                      <td style={{ fontWeight: 700 }}>{formatCurrency(fin.total, currency)}</td>
+                    )}
+                    <td>
+                      <span className={`status-pill ${badgeClass(order.financial_status)}`}>
+                        {order.financial_status === 'pending' ? 'COD' : order.financial_status}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`status-pill ${badgeClass(order.fulfillment_status)}`}>
+                        {order.fulfillment_status || 'unfulfilled'}
+                      </span>
+                    </td>
+                    {canManageOrders && (
+                      <td onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="btn-outline"
+                          style={{ padding: '4px 9px', fontSize: 11.5 }}
+                          onClick={() =>
+                            onUpdateOrderStatus(order.id, {
+                              fulfillment_status: isFulfilled ? 'unfulfilled' : 'fulfilled'
+                            })
+                          }
+                        >
+                          {isFulfilled ? (
+                            <>
+                              <Clock size={12} /> Mark Pending
+                            </>
+                          ) : (
+                            <>
+                              <CheckCircle2 size={12} color="#0A8754" /> Fulfill
+                            </>
+                          )}
+                        </button>
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+
+              {paginatedOrders.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={canViewFinancials ? 11 : 8}
+                    style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}
+                  >
+                    No orders match your current filters.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination */}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            marginTop: 14,
+            paddingTop: 12,
+            borderTop: '1px solid #F1F5F9',
+            fontSize: 12.5,
+            color: 'var(--text-muted)'
+          }}
+        >
+          <div>
+            Showing <strong>{filteredOrders.length === 0 ? 0 : page * PAGE_SIZE + 1}</strong> to{' '}
+            <strong>{Math.min((page + 1) * PAGE_SIZE, filteredOrders.length)}</strong> of{' '}
+            <strong>{filteredOrders.length}</strong> orders
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              className="btn-outline"
+              disabled={page === 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+            >
+              <ChevronLeft size={14} /> Prev
+            </button>
+            <button
+              type="button"
+              className="btn-outline"
+              disabled={(page + 1) * PAGE_SIZE >= filteredOrders.length}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Next <ChevronRight size={14} />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Order Detail Dialog */}
+      <ModalDialog
+        open={Boolean(selectedOrder)}
+        onClose={() => setSelectedOrder(null)}
+        titleId="order-detail-title"
+        title={selectedOrder ? `Order #${selectedOrder.order_number}` : 'Order'}
+        subtitle={
+          selectedOrder?.created_at
+            ? new Date(selectedOrder.created_at).toLocaleString()
+            : undefined
+        }
+        badge={
+          selectedOrder && (
+            <span className={`status-pill ${badgeClass(selectedOrder.fulfillment_status)}`}>
+              {selectedOrder.fulfillment_status || 'unfulfilled'}
+            </span>
+          )
+        }
+        footer={
+          selectedOrder && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {canViewFinancials && selectedFin && (
+                <>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: 'var(--text-muted)' }}>
+                    <span>Items Subtotal</span>
+                    <span>{formatCurrency(selectedFin.subtotal, currency)}</span>
+                  </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: 'var(--text-muted)' }}>
+                    <span>Shipping Charges</span>
+                    <span>{selectedFin.shipping > 0 ? formatCurrency(selectedFin.shipping, currency) : 'Free'}</span>
+                  </div>
+                  {selectedFin.discount > 0 && (
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12.5, color: '#DC2626', fontWeight: 600 }}>
+                      <span>Discount Applied</span>
+                      <span>-{formatCurrency(selectedFin.discount, currency)}</span>
+                    </div>
+                  )}
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      paddingTop: 8,
+                      borderTop: '1px dashed var(--border-strong)'
+                    }}
+                  >
+                    <span style={{ fontWeight: 700 }}>Total Order Amount</span>
+                    <span style={{ fontSize: 17, fontWeight: 800, color: 'var(--emerald)' }}>
+                      {formatCurrency(selectedFin.total, currency)}
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {canManageOrders && (
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn-emerald"
+                    onClick={() => {
+                      const nextFulfill =
+                        (selectedOrder.fulfillment_status || 'unfulfilled') === 'fulfilled'
+                          ? 'unfulfilled'
+                          : 'fulfilled';
+                      onUpdateOrderStatus(selectedOrder.id, { fulfillment_status: nextFulfill });
+                      setSelectedOrder({ ...selectedOrder, fulfillment_status: nextFulfill });
+                    }}
+                  >
+                    {(selectedOrder.fulfillment_status || 'unfulfilled') === 'fulfilled'
+                      ? 'Revert to Unfulfilled'
+                      : 'Mark Order Fulfilled'}
+                  </button>
+                </div>
+              )}
+            </div>
+          )
+        }
+      >
+        {selectedOrder && (
+          <div>
+            <div
+              style={{
+                background: '#F8FAFC',
+                padding: 14,
+                borderRadius: 12,
+                border: '1px solid var(--border-subtle)',
+                marginBottom: 16,
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 12
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 4 }}>
+                  Customer Details
+                </div>
+                <div style={{ fontWeight: 700 }}>{selectedOrder.customer_name}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  {selectedOrder.customer_phone || 'No Phone'}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                  {selectedOrder.customer_email || ''}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: 10.5, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 4 }}>
+                  Shipping Address
+                </div>
+                <div style={{ fontWeight: 700 }}>{selectedOrder.customer_city || '—'}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+                  {selectedOrder.full_address || 'No address provided'}
+                </div>
+              </div>
+            </div>
+
+            <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: 8 }}>
+              Line Items ({(selectedOrder.line_items || []).length})
+            </div>
+            <div style={{ border: '1px solid var(--border-subtle)', borderRadius: 12, overflow: 'hidden' }}>
+              {(selectedOrder.line_items || []).length > 0 ? (
+                selectedOrder.line_items.map((item, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      padding: '10px 14px',
+                      borderBottom: idx < selectedOrder.line_items.length - 1 ? '1px solid #F1F5F9' : 'none'
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 600 }}>{item.title}</div>
+                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                        {item.variant_title ? `Variant: ${item.variant_title} · ` : ''}
+                        {item.sku ? `SKU: ${item.sku}` : ''}
+                      </div>
+                    </div>
+                    <div style={{ textAlign: 'right' }}>
+                      {canViewFinancials && (
+                        <div style={{ fontWeight: 700 }}>
+                          {formatCurrency(Number(item.price || 0) * Number(item.quantity || 1), currency)}
+                        </div>
+                      )}
+                      <div style={{ fontSize: 11.5, fontWeight: 600, color: 'var(--emerald)' }}>
+                        Qty: {item.quantity}
+                      </div>
+                    </div>
+                  </div>
+                ))
+              ) : (
+                <div style={{ padding: 14, color: 'var(--text-secondary)' }}>
+                  {selectedOrder.products_summary}
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </ModalDialog>
+    </div>
+  );
+}
