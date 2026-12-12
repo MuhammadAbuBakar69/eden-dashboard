@@ -195,8 +195,37 @@ const STORAGE_KEYS = {
   brand: 'corelystic_brand_v1',
   layout: 'corelystic_layout_v1',
   currency: 'corelystic_currency_v1',
-  customProducts: 'corelystic_products_v1'
+  addedProducts: 'corelystic_added_products_v1',
+  apiConfig: 'corelystic_api_config_v1'
 };
+
+export const DEFAULT_API_CONFIG = {
+  supabaseUrl: 'https://jcecwitwpuxufixfdyae.supabase.co',
+  supabaseAnonKey: 'sb_publishable_ISk9ADPsqyeNbkaKaoFoYQ_ooiWD8Ug',
+  storeApiUrl: 'https://jcecwitwpuxufixfdyae.supabase.co/rest/v1',
+  ordersTable: 'shopify_orders',
+  itemsTable: 'shopify_order_items',
+  customersTable: 'shopify_customers',
+  summaryRpc: 'get_dashboard_summary'
+};
+
+export function loadApiConfig() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.apiConfig);
+    if (raw) return { ...DEFAULT_API_CONFIG, ...JSON.parse(raw) };
+  } catch {
+    // Ignore
+  }
+  return DEFAULT_API_CONFIG;
+}
+
+export function saveApiConfig(cfg) {
+  try {
+    localStorage.setItem(STORAGE_KEYS.apiConfig, JSON.stringify(cfg));
+  } catch {
+    // Ignore
+  }
+}
 
 export function loadStoredUsers() {
   try {
@@ -286,9 +315,9 @@ export function saveDashboardLayout(layout) {
 
 export function loadCurrency() {
   try {
-    return localStorage.getItem(STORAGE_KEYS.currency) || 'USD';
+    return localStorage.getItem(STORAGE_KEYS.currency) || 'PKR';
   } catch {
-    return 'USD';
+    return 'PKR';
   }
 }
 
@@ -300,19 +329,19 @@ export function saveCurrency(curr) {
   }
 }
 
-export function loadCustomProducts() {
+export function loadAddedProducts() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.customProducts);
+    const raw = localStorage.getItem(STORAGE_KEYS.addedProducts);
     if (raw) return JSON.parse(raw);
   } catch {
     // Ignore
   }
-  return null;
+  return [];
 }
 
-export function saveCustomProducts(items) {
+export function saveAddedProducts(items) {
   try {
-    localStorage.setItem(STORAGE_KEYS.customProducts, JSON.stringify(items));
+    localStorage.setItem(STORAGE_KEYS.addedProducts, JSON.stringify(items));
   } catch {
     // Ignore
   }

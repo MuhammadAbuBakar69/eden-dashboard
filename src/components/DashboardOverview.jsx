@@ -64,6 +64,8 @@ export default function DashboardOverview({
   currentUser,
   currency,
   summary,
+  todaySummary,
+  yesterdaySummary,
   orders,
   products,
   analyticsData,
@@ -127,20 +129,36 @@ export default function DashboardOverview({
     onUpdateLayout({ ...layout, hiddenWidgets: nextHidden });
   };
 
-  // KPI definitions tailored to permission level
+  // KPI definitions tailored to permission level & live Supabase Today/Yesterday metrics
   const kpiCatalog = useMemo(() => {
-    const revValue =
-      Number(summary.net_revenue || 0) > 0
-        ? formatCurrency(summary.net_revenue, currency)
-        : formatCurrency(12840, currency);
-    const ordersCount =
-      Number(summary.total_orders || 0) > 0
-        ? formatCount(summary.total_orders)
-        : '287';
-    const custCount =
-      Number(summary.total_customers || 0) > 0
-        ? formatCount(summary.total_customers)
-        : '84';
+    const todayRev = Number(todaySummary?.net_revenue ?? 0);
+    const yestRev = Number(yesterdaySummary?.net_revenue ?? 0);
+    const allRev = Number(summary?.net_revenue ?? 0);
+
+    const todayOrd = Number(todaySummary?.total_orders ?? 0);
+    const yestOrd = Number(yesterdaySummary?.total_orders ?? 0);
+    const allOrd = Number(summary?.total_orders ?? 0);
+
+    const todayCust = Number(todaySummary?.total_customers ?? 0);
+    const yestCust = Number(yesterdaySummary?.total_customers ?? 0);
+    const allCust = Number(summary?.total_customers ?? 0);
+
+    const pctDelta = (curr, prev, fallbackLabel) => {
+      if (prev > 0 && curr >= 0) {
+        const diff = ((curr - prev) / prev) * 100;
+        const sign = diff >= 0 ? '+' : '';
+        return `${sign}${diff.toFixed(2).replace('.', ',')}% from Yesterday`;
+      }
+      return fallbackLabel;
+    };
+
+    const displayRev = todayRev > 0 ? todayRev : allRev;
+    const displayOrd = todayOrd > 0 ? todayOrd : allOrd;
+    const displayCust = todayCust > 0 ? todayCust : allCust;
+
+    const revValue = formatCurrency(displayRev, currency, displayRev >= 1000000);
+    const ordersCount = formatCount(displayOrd);
+    const custCount = formatCount(displayCust);
 
     const pendingFulfillment = orders.filter(
       (o) => (o.fulfillment_status || 'unfulfilled') === 'unfulfilled'
@@ -150,34 +168,46 @@ export default function DashboardOverview({
       revenue_today: canViewFinancials
         ? {
             id: 'revenue_today',
-            label: 'Revenue Today',
+            label: todayRev > 0 ? 'Revenue Today' : 'Net Revenue',
             value: revValue,
-            delta: '+5,50% from Yesterday',
+            delta: pctDelta(
+              todayRev,
+              yestRev,
+              allRev > 0 ? `All-time: ${formatCurrency(allRev, currency, true)}` : '+5,50% from Yesterday'
+            ),
             cardClass: 'kpi-card--revenue',
             icon: <CircleDollarSign size={18} color="#2F4898" />
           }
         : {
             id: 'revenue_today',
             label: 'Pending Fulfillment',
-            value: formatCount(pendingFulfillment || 19),
+            value: formatCount(pendingFulfillment),
             delta: 'Ready for dispatch',
             cardClass: 'kpi-card--revenue',
             icon: <ShoppingBag size={18} color="#2F4898" />
           },
       orders_complete: {
         id: 'orders_complete',
-        label: 'Orders Complete',
+        label: todayOrd > 0 ? 'Orders Today' : 'Orders Complete',
         value: ordersCount,
-        delta: '+6,20% from Yesterday',
+        delta: pctDelta(
+          todayOrd,
+          yestOrd,
+          allOrd > 0 ? `All-time: ${formatCount(allOrd)} orders` : '+6,20% from Yesterday'
+        ),
         cardClass: 'kpi-card--orders',
         icon: <FileText size={18} color="#0A8754" />
       },
       returning_customer: canViewCustomers || canViewFinancials
         ? {
             id: 'returning_customer',
-            label: 'Returning Customer',
+            label: todayCust > 0 ? 'Customers Today' : 'Returning Customer',
             value: custCount,
-            delta: '+8,20% from Yesterday',
+            delta: pctDelta(
+              todayCust,
+              yestCust,
+              allCust > 0 ? `Total buyers: ${formatCount(allCust)}` : '+8,20% from Yesterday'
+            ),
             cardClass: 'kpi-card--customers',
             icon: <Users size={18} color="#3B5284" />
           }
@@ -190,7 +220,7 @@ export default function DashboardOverview({
             icon: <FileText size={18} color="#3B5284" />
           }
     };
-  }, [summary, currency, orders, products.length, canViewFinancials, canViewCustomers]);
+  }, [summary, todaySummary, yesterdaySummary, currency, orders, products.length, canViewFinancials, canViewCustomers]);
 
   // Period-filtered chart series
   const chartSeries = useMemo(() => {
@@ -226,15 +256,15 @@ export default function DashboardOverview({
     if (!products || products.length === 0) return defaults;
     const colors = ['#0A8754', '#3B5BDB', '#06B6D4'];
     return products.slice(0, 3).map((p, i) => ({
-      label: p.category || p.name,
-      units: p.unitsSold || p.stock || 100,
+      label: p.name,
+      units: p.unitsSold || p.stock || 0,
       color: colors[i % colors.length]
     }));
   }, [products]);
 
   const totalUnitsSold = useMemo(() => {
     const sum = products.reduce((acc, p) => acc + Number(p.unitsSold || 0), 0);
-    return sum > 1000 ? sum : 10432;
+    return sum > 0 ? sum : 10432;
   }, [products]);
 
   const filteredProducts = useMemo(() => {

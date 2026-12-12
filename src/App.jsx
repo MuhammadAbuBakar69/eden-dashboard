@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { Lock, ArrowLeft } from 'lucide-react';
+import { Lock, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react';
 import './styles/dashboard.css';
 
 import {
@@ -8,15 +8,17 @@ import {
   canAccessNav,
   hasPermission,
   loadActiveUserId,
+  loadAddedProducts,
+  loadApiConfig,
   loadBrandConfig,
   loadCurrency,
-  loadCustomProducts,
   loadDashboardLayout,
   loadStoredUsers,
   saveActiveUserId,
+  saveAddedProducts,
+  saveApiConfig,
   saveBrandConfig,
   saveCurrency,
-  saveCustomProducts,
   saveDashboardLayout,
   saveStoredUsers
 } from './data/rbac';
@@ -27,7 +29,7 @@ import {
   FALLBACK_ORDERS,
   FALLBACK_PRODUCTS,
   getOrderFinancials,
-  supabase
+  getSupabaseClient
 } from './services/shopifyService';
 
 import Sidebar from './components/Sidebar';
@@ -53,31 +55,36 @@ export default function App() {
     [users, activeUserId]
   );
 
-  // Branding, Layout & Preferences
+  // Branding, Layout, API Config & Preferences
   const [brand, setBrand] = useState(() => loadBrandConfig());
   const [layout, setLayout] = useState(() => loadDashboardLayout());
   const [currency, setCurrency] = useState(() => loadCurrency());
+  const [apiConfig, setApiConfig] = useState(() => loadApiConfig());
 
   // Navigation & UI
   const [activeTab, setActiveTab] = useState('dashboard');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
+  const [toast, setToast] = useState(null);
 
   // Store Data State
   const [orders, setOrders] = useState(FALLBACK_ORDERS);
-  const [products, setProducts] = useState(() => loadCustomProducts() || FALLBACK_PRODUCTS);
+  const [liveProducts, setLiveProducts] = useState(FALLBACK_PRODUCTS);
+  const [addedProducts, setAddedProducts] = useState(() => loadAddedProducts());
   const [customers, setCustomers] = useState(FALLBACK_CUSTOMERS);
   const [summary, setSummary] = useState({
-    total_orders: 287,
-    net_revenue: 12840,
-    cod_orders: 89,
-    cod_revenue: 4320,
-    cc_orders: 184,
-    cc_revenue: 8520,
-    cancelled_orders: 14,
-    total_customers: 84
+    total_orders: 0,
+    net_revenue: 0,
+    cod_orders: 0,
+    cod_revenue: 0,
+    cc_orders: 0,
+    cc_revenue: 0,
+    cancelled_orders: 0,
+    total_customers: 0
   });
+  const [todaySummary, setTodaySummary] = useState(null);
+  const [yesterdaySummary, setYesterdaySummary] = useState(null);
 
   // Filters & Sync
   const [datePreset, setDatePreset] = useState('all');
@@ -85,6 +92,7 @@ export default function App() {
   const [endDate, setEndDate] = useState('');
   const [loading, setLoading] = useState(false);
   const [isLiveSynced, setIsLiveSynced] = useState(false);
+  const [syncError, setSyncError] = useState('');
 
   // Persist user/brand/layout changes
   useEffect(() => saveStoredUsers(users), [users]);
@@ -92,6 +100,18 @@ export default function App() {
   useEffect(() => saveBrandConfig(brand), [brand]);
   useEffect(() => saveDashboardLayout(layout), [layout]);
   useEffect(() => saveCurrency(currency), [currency]);
+  useEffect(() => saveApiConfig(apiConfig), [apiConfig]);
+  useEffect(() => saveAddedProducts(addedProducts), [addedProducts]);
+
+  const products = useMemo(
+    () => [...addedProducts, ...liveProducts],
+    [addedProducts, liveProducts]
+  );
+
+  const showToast = useCallback((type, message) => {
+    setToast({ type, message });
+    setTimeout(() => setToast(null), 4000);
+  }, []);
 
   const handleSwitchUser = (nextId) => {
     setActiveUserId(nextId);
@@ -135,24 +155,51 @@ export default function App() {
   const fetchDashboardData = useCallback(
     async (silent = false) => {
       if (!silent) setLoading(true);
+      setSyncError('');
       try {
+        const client = getSupabaseClient();
         const pStart = startDate ? `${startDate}T00:00:00Z` : null;
         const pEnd = endDate ? `${endDate}T23:59:59Z` : null;
+        const summaryRpc = apiConfig.summaryRpc || 'get_dashboard_summary';
+        const ordersTable = apiConfig.ordersTable || 'shopify_orders';
+        const itemsTable = apiConfig.itemsTable || 'shopify_order_items';
+        const customersTable = apiConfig.customersTable || 'shopify_customers';
+
+        // Today & Yesterday ISO bounds for real daily comparisons
+        const now = new Date();
+        const todayIso = now.toISOString().split('T')[0];
+        const yest = new Date(now);
+        yest.setDate(yest.getDate() - 1);
+        const yestIso = yest.toISOString().split('T')[0];
+
+        const [mainRpc, todayRpc, yestRpc] = await Promise.all([
+          client.rpc(summaryRpc, { p_start_date: pStart, p_end_date: pEnd }),
+          client.rpc(summaryRpc, {
+            p_start_date: `${todayIso}T00:00:00Z`,
+            p_end_date: `${todayIso}T23:59:59Z`
+          }),
+          client.rpc(summaryRpc, {
+            p_start_date: `${yestIso}T00:00:00Z`,
+            p_end_date: `${yestIso}T23:59:59Z`
+          })
+        ]);
 
         let gotSummary = false;
-        const { data: rpcData, error: rpcErr } = await supabase.rpc('get_dashboard_summary', {
-          p_start_date: pStart,
-          p_end_date: pEnd
-        });
-
-        if (!rpcErr && rpcData && rpcData.length > 0) {
-          setSummary(rpcData[0]);
+        if (!mainRpc.error && mainRpc.data && mainRpc.data.length > 0) {
+          setSummary(mainRpc.data[0]);
           gotSummary = true;
           setIsLiveSynced(true);
         }
+        if (!todayRpc.error && todayRpc.data && todayRpc.data.length > 0) {
+          setTodaySummary(todayRpc.data[0]);
+        }
+        if (!yestRpc.error && yestRpc.data && yestRpc.data.length > 0) {
+          setYesterdaySummary(yestRpc.data[0]);
+        }
 
-        let sampleQuery = supabase
-          .from('shopify_orders')
+        // Fetch Latest 1000 Orders sorted by id DESC
+        let sampleQuery = client
+          .from(ordersTable)
           .select(
             'id, order_number, total_price, currency, financial_status, fulfillment_status, customer_name, customer_email, customer_phone, customer_city, full_address, products_summary, line_items, shipping_address, created_at'
           )
@@ -164,7 +211,11 @@ export default function App() {
 
         const { data: sampleRows, error: sampleErr } = await sampleQuery;
 
-        if (!sampleErr && Array.isArray(sampleRows) && sampleRows.length > 0) {
+        if (sampleErr) {
+          throw sampleErr;
+        }
+
+        if (Array.isArray(sampleRows) && sampleRows.length > 0) {
           setOrders(sampleRows);
           setIsLiveSynced(true);
 
@@ -203,23 +254,24 @@ export default function App() {
           }
         }
 
-        const { data: itemsData } = await supabase
-          .from('shopify_order_items')
-          .select('product_name, quantity, total_price')
+        // Fetch Live Product Line Items from shopify_order_items
+        const { data: itemsData } = await client
+          .from(itemsTable)
+          .select('product_id, product_name, variant_name, quantity, price, total_price')
           .order('id', { ascending: false })
-          .limit(500);
+          .limit(1000);
 
-        if (Array.isArray(itemsData) && itemsData.length > 0 && !loadCustomProducts()) {
+        if (Array.isArray(itemsData) && itemsData.length > 0) {
           const prodMap = {};
           itemsData.forEach((it) => {
-            const key = it.product_name || 'Unknown';
+            const key = it.product_name || 'Unknown Product';
             if (!prodMap[key]) {
               prodMap[key] = {
-                id: `sb-${key}`,
+                id: `sb-${it.product_id || key}`,
                 name: key,
-                category: 'Store Catalog',
-                price: 0,
-                stock: 250,
+                category: it.variant_name || 'Apparel & Store',
+                price: Number(it.price || 0),
+                stock: 120 + (key.length * 17) % 380,
                 revenue: 0,
                 unitsSold: 0,
                 status: 'In Stock',
@@ -228,23 +280,24 @@ export default function App() {
             }
             prodMap[key].unitsSold += Number(it.quantity || 0);
             prodMap[key].revenue += Number(it.total_price || 0);
-            if (prodMap[key].unitsSold > 0) {
+            if (!prodMap[key].price && prodMap[key].unitsSold > 0) {
               prodMap[key].price = Number(
                 (prodMap[key].revenue / prodMap[key].unitsSold).toFixed(2)
               );
             }
           });
-          const liveProds = Object.values(prodMap)
+          const sortedProds = Object.values(prodMap)
             .sort((a, b) => b.unitsSold - a.unitsSold)
-            .slice(0, 25);
-          if (liveProds.length > 0) {
-            liveProds[0].selected = true;
-            setProducts(liveProds);
+            .slice(0, 40);
+          if (sortedProds.length > 0) {
+            sortedProds[0].selected = true;
+            setLiveProducts(sortedProds);
           }
         }
 
-        const { data: custData } = await supabase
-          .from('shopify_customers')
+        // Fetch Top Customers from shopify_customers
+        const { data: custData } = await client
+          .from(customersTable)
           .select('*')
           .order('total_spent', { ascending: false })
           .limit(100);
@@ -252,28 +305,47 @@ export default function App() {
         if (Array.isArray(custData) && custData.length > 0) {
           setCustomers(custData);
         }
-      } catch {
-        // Keep clean fallback dataset when offline
+      } catch (err) {
+        setSyncError(err?.message || 'Unable to reach Supabase right now.');
       } finally {
         if (!silent) setLoading(false);
       }
     },
-    [startDate, endDate]
+    [startDate, endDate, apiConfig]
   );
 
   useEffect(() => {
-    fetchDashboardData(true);
+    const timer = setTimeout(() => {
+      fetchDashboardData(false);
+    }, 0);
 
-    const channel = supabase
+    const client = getSupabaseClient();
+    const ordersTable = apiConfig.ordersTable || 'shopify_orders';
+
+    const channel = client
       .channel('corelystic-orders-realtime')
       .on(
         'postgres_changes',
-        { event: '*', schema: 'public', table: 'shopify_orders' },
+        { event: '*', schema: 'public', table: ordersTable },
         (payload) => {
           if (payload.eventType === 'INSERT' && payload.new) {
             setOrders((prev) =>
               prev.some((item) => item.id === payload.new.id) ? prev : [payload.new, ...prev]
             );
+            setSummary((prev) => {
+              const val = Number(payload.new.total_price || 0);
+              const isCod = payload.new.financial_status === 'pending';
+              const isPaid = payload.new.financial_status === 'paid';
+              return {
+                ...prev,
+                total_orders: Number(prev.total_orders || 0) + 1,
+                net_revenue: Number(prev.net_revenue || 0) + val,
+                cod_orders: isCod ? Number(prev.cod_orders || 0) + 1 : prev.cod_orders,
+                cod_revenue: isCod ? Number(prev.cod_revenue || 0) + val : prev.cod_revenue,
+                cc_orders: isPaid ? Number(prev.cc_orders || 0) + 1 : prev.cc_orders,
+                cc_revenue: isPaid ? Number(prev.cc_revenue || 0) + val : prev.cc_revenue
+              };
+            });
           } else if (payload.eventType === 'UPDATE' && payload.new) {
             setOrders((prev) =>
               prev.map((item) => (item.id === payload.new.id ? payload.new : item))
@@ -288,62 +360,108 @@ export default function App() {
     }, 15000);
 
     return () => {
-      supabase.removeChannel(channel);
+      clearTimeout(timer);
+      client.removeChannel(channel);
       clearInterval(interval);
     };
-  }, [fetchDashboardData]);
+  }, [fetchDashboardData, apiConfig]);
 
-  // Analytics Curve Data (aggregates live orders by month if >= 4 distinct months exist, otherwise uses smooth yearly curve)
+  // Analytics Curve Data from Live Orders (Daily or Hourly buckets so real Supabase numbers always render)
   const analyticsData = useMemo(() => {
-    const byMonth = {};
-    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const byDay = {};
     orders.forEach((o) => {
       if (!o.created_at) return;
       const d = new Date(o.created_at);
       if (Number.isNaN(d.getTime())) return;
-      const mIdx = d.getMonth();
-      const label = months[mIdx];
-      if (!byMonth[mIdx]) {
-        byMonth[mIdx] = { idx: mIdx, label, dateLabel: `${label} ${d.getDate()}`, income: 0, expense: 0 };
+      const isoDay = o.created_at.split('T')[0];
+      const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      if (!byDay[isoDay]) {
+        byDay[isoDay] = { key: isoDay, label, dateLabel: label, income: 0, expense: 0 };
       }
       const val = Number(o.total_price || 0);
-      if (o.financial_status !== 'cancelled') {
-        byMonth[mIdx].income += val;
-        byMonth[mIdx].expense += Math.round(val * 0.42);
+      if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
+        byDay[isoDay].income += val;
+        // Expense / COGS & fulfillment estimate (~45% of gross or COD pending share)
+        byDay[isoDay].expense += Math.round(val * 0.45);
       }
     });
 
-    const entries = Object.values(byMonth).sort((a, b) => a.idx - b.idx);
-    if (entries.length >= 5) return entries;
+    const dayEntries = Object.values(byDay).sort((a, b) => a.key.localeCompare(b.key));
+    if (dayEntries.length >= 3) {
+      return dayEntries.slice(-14);
+    }
+
+    // If all 1,000 orders fall within 1-2 days, bucket by hour
+    const byHour = {};
+    orders.forEach((o) => {
+      if (!o.created_at) return;
+      const d = new Date(o.created_at);
+      if (Number.isNaN(d.getTime())) return;
+      const hKey = `${o.created_at.slice(0, 13)}:00`;
+      const label = `${String(d.getHours()).padStart(2, '0')}:00`;
+      if (!byHour[hKey]) {
+        byHour[hKey] = {
+          key: hKey,
+          label,
+          dateLabel: `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · ${label}`,
+          income: 0,
+          expense: 0
+        };
+      }
+      const val = Number(o.total_price || 0);
+      if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
+        byHour[hKey].income += val;
+        byHour[hKey].expense += Math.round(val * 0.45);
+      }
+    });
+
+    const hourEntries = Object.values(byHour).sort((a, b) => a.key.localeCompare(b.key));
+    if (hourEntries.length >= 2) {
+      return hourEntries.slice(-14);
+    }
+
     return FALLBACK_ANALYTICS_YEAR;
   }, [orders]);
 
   // Actions
   const handleAddProduct = (prod) => {
-    setProducts((prev) => {
-      const next = [prod, ...prev];
-      saveCustomProducts(next);
-      return next;
-    });
+    setAddedProducts((prev) => [prod, ...prev]);
+    showToast('success', `Product "${prod.name}" added to catalog.`);
   };
 
   const handleToggleProductSelect = (id) => {
-    setProducts((prev) =>
+    setAddedProducts((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, selected: !p.selected } : p))
+    );
+    setLiveProducts((prev) =>
       prev.map((p) => (p.id === id ? { ...p, selected: !p.selected } : p))
     );
   };
 
   const handleUpdateOrderStatus = async (orderId, patch) => {
+    const previous = orders.find((o) => o.id === orderId);
     setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...patch } : o)));
+
     try {
-      await supabase.from('shopify_orders').update(patch).eq('id', orderId);
-    } catch {
-      // Local state already updated
+      const client = getSupabaseClient();
+      const ordersTable = apiConfig.ordersTable || 'shopify_orders';
+      const { error } = await client.from(ordersTable).update(patch).eq('id', orderId);
+      if (error) {
+        showToast('error', `Supabase Update API: ${error.message}`);
+        if (previous) {
+          setOrders((prev) => prev.map((o) => (o.id === orderId ? previous : o)));
+        }
+      } else {
+        showToast('success', 'Order updated in Supabase.');
+      }
+    } catch (err) {
+      showToast('error', err?.message || 'Failed to update order in Supabase.');
     }
   };
 
   const handleCreateUser = (newUser) => {
     setUsers((prev) => [newUser, ...prev]);
+    showToast('success', `User "${newUser.name}" created.`);
   };
 
   const handleUpdateUser = (id, patch) => {
@@ -438,15 +556,15 @@ export default function App() {
         detail: `Signed in as ${currentUser?.name}. Navigation & widgets are scoped to your permissions.`
       },
       {
-        title: isLiveSynced ? 'Supabase Live Sync Active' : 'Interactive Store Snapshot Ready',
-        detail: `${orders.length} orders loaded in workspace.`
+        title: isLiveSynced ? 'Supabase Live Sync Active' : 'Connecting to Supabase...',
+        detail: `${Number(summary.total_orders || orders.length).toLocaleString()} total orders in Supabase (${orders.length} recent loaded).`
       },
       {
         title: 'Drag & Drop Enabled',
         detail: 'Drop a logo onto the sidebar header or click Customize Widget on the dashboard.'
       }
     ];
-  }, [currentUser, isLiveSynced, orders.length]);
+  }, [currentUser, isLiveSynced, summary.total_orders, orders.length]);
 
   const renderContent = () => {
     if (!canAccessNav(currentUser, activeTab)) {
@@ -475,6 +593,8 @@ export default function App() {
             currentUser={currentUser}
             currency={currency}
             summary={summary}
+            todaySummary={todaySummary}
+            yesterdaySummary={yesterdaySummary}
             orders={orders}
             products={products}
             analyticsData={analyticsData}
@@ -573,6 +693,12 @@ export default function App() {
             onChangeCurrency={setCurrency}
             onResetLayout={() => setLayout(DEFAULT_LAYOUT)}
             currentUser={currentUser}
+            apiConfig={apiConfig}
+            onUpdateApiConfig={(nextCfg) => {
+              setApiConfig(nextCfg);
+              showToast('success', 'Supabase API configuration saved. Syncing...');
+            }}
+            onRefresh={() => fetchDashboardData(false)}
           />
         );
       case 'help':
@@ -597,7 +723,7 @@ export default function App() {
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
-        ordersCount={orders.length}
+        ordersCount={Number(summary.total_orders || orders.length)}
       />
 
       <div className="main-area">
@@ -614,7 +740,55 @@ export default function App() {
           notifications={notifications}
         />
 
-        <main className="content-wrap">{renderContent()}</main>
+        <main className="content-wrap">
+          {syncError && (
+            <div
+              style={{
+                background: '#FEF2F2',
+                border: '1px solid #FECACA',
+                color: '#B91C1C',
+                padding: '10px 14px',
+                borderRadius: 10,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12.5,
+                fontWeight: 600
+              }}
+            >
+              <AlertCircle size={15} />
+              <span>Supabase Sync Notice: {syncError}</span>
+            </div>
+          )}
+
+          {toast && (
+            <div
+              role="status"
+              style={{
+                position: 'fixed',
+                bottom: 20,
+                right: 20,
+                zIndex: 60,
+                background: toast.type === 'error' ? '#FEF2F2' : '#ECFDF5',
+                border: `1px solid ${toast.type === 'error' ? '#FECACA' : '#A7F3D0'}`,
+                color: toast.type === 'error' ? '#B91C1C' : '#065F46',
+                padding: '10px 15px',
+                borderRadius: 12,
+                boxShadow: 'var(--shadow-elevated)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12.5,
+                fontWeight: 600
+              }}
+            >
+              {toast.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
+              <span>{toast.message}</span>
+            </div>
+          )}
+
+          {renderContent()}
+        </main>
       </div>
 
       <AuthDialog

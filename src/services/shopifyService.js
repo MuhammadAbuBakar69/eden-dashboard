@@ -1,9 +1,48 @@
 import { createClient } from '@supabase/supabase-js';
+import { DEFAULT_API_CONFIG, loadApiConfig } from '../data/rbac';
 
-export const SUPABASE_URL = 'https://jcecwitwpuxufixfdyae.supabase.co';
-export const SUPABASE_ANON_KEY = 'sb_publishable_ISk9ADPsqyeNbkaKaoFoYQ_ooiWD8Ug';
+export const SUPABASE_URL = DEFAULT_API_CONFIG.supabaseUrl;
+export const SUPABASE_ANON_KEY = DEFAULT_API_CONFIG.supabaseAnonKey;
 
-export const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+let cachedUrl = null;
+let cachedKey = null;
+let cachedClient = null;
+
+export function getSupabaseClient() {
+  const cfg = loadApiConfig();
+  const url = (cfg.supabaseUrl || SUPABASE_URL).trim();
+  const key = (cfg.supabaseAnonKey || SUPABASE_ANON_KEY).trim();
+
+  if (!cachedClient || cachedUrl !== url || cachedKey !== key) {
+    cachedUrl = url;
+    cachedKey = key;
+    cachedClient = createClient(url, key);
+  }
+  return cachedClient;
+}
+
+export const supabase = getSupabaseClient();
+
+export async function testSupabaseConnection() {
+  const cfg = loadApiConfig();
+  const client = getSupabaseClient();
+  const started = performance.now();
+  const { data, error } = await client.rpc(cfg.summaryRpc || 'get_dashboard_summary', {
+    p_start_date: null,
+    p_end_date: null
+  });
+  const latencyMs = Math.round(performance.now() - started);
+  if (error) {
+    return { ok: false, latencyMs, message: error.message };
+  }
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    ok: true,
+    latencyMs,
+    totalOrders: row?.total_orders ?? 0,
+    totalCustomers: row?.total_customers ?? 0
+  };
+}
 
 export function formatCurrency(num, currency = 'USD', compact = false) {
   const n = Number(num || 0);
