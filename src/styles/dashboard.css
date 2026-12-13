@@ -368,11 +368,15 @@
   color: var(--text-muted);
 }
 
-/* Pastel KPI Cards matching Corelystic screenshot */
+/* Pastel KPI Cards matching design */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 16px;
+}
+
+.kpi-card--total {
+  background: linear-gradient(135deg, #ecfdf5 0%, #d5f5e8 100%);
 }
 
 .kpi-card {

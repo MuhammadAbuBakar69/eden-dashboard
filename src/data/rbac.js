@@ -193,7 +193,7 @@ const STORAGE_KEYS = {
   users: 'corelystic_users_v1',
   activeUserId: 'corelystic_active_user_v1',
   brand: 'corelystic_brand_v2',
-  layout: 'corelystic_layout_v1',
+  layout: 'edenrobe_layout_v2',
   currency: 'edenrobe_currency_v2',
   addedProducts: 'corelystic_added_products_v1',
   apiConfig: 'corelystic_api_config_v1'
@@ -314,7 +314,7 @@ export function saveBrandConfig(brand) {
 }
 
 export const DEFAULT_LAYOUT = {
-  kpiOrder: ['revenue_today', 'orders_complete', 'returning_customer'],
+  kpiOrder: ['total_revenue', 'revenue_today', 'orders_complete', 'returning_customer'],
   sectionOrder: ['kpi_row', 'analytics_row', 'products_table'],
   hiddenWidgets: []
 };

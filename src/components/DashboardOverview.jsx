@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   SlidersHorizontal,
   CircleDollarSign,
+  Wallet,
   FileText,
   Users,
   Calendar,
@@ -152,28 +153,52 @@ export default function DashboardOverview({
       return fallbackLabel;
     };
 
-    const displayRev = todayRev > 0 ? todayRev : allRev;
+    const displayTodayRev = todayRev > 0 ? todayRev : allRev;
     const displayOrd = todayOrd > 0 ? todayOrd : allOrd;
     const displayCust = todayCust > 0 ? todayCust : allCust;
 
-    const revValue = formatCurrency(displayRev, currency, displayRev >= 100000);
+    const totalRevValue = formatCurrency(allRev, currency, allRev >= 100000);
+    const todayRevValue = formatCurrency(displayTodayRev, currency, displayTodayRev >= 100000);
     const ordersCount = formatCount(displayOrd);
     const custCount = formatCount(displayCust);
 
     const pendingFulfillment = orders.filter(
       (o) => (o.fulfillment_status || 'unfulfilled') === 'unfulfilled'
     ).length;
+    const fulfilledCount = orders.filter(
+      (o) => (o.fulfillment_status || '') === 'fulfilled'
+    ).length;
 
     return {
+      total_revenue: canViewFinancials
+        ? {
+            id: 'total_revenue',
+            label: 'Total Revenue',
+            value: totalRevValue,
+            delta:
+              allRev > 0
+                ? `${formatCurrency(allRev, currency)} · ${formatCount(allOrd)} orders`
+                : 'Live store cumulative sales',
+            cardClass: 'kpi-card--total',
+            icon: <Wallet size={18} color="#0A8754" />
+          }
+        : {
+            id: 'total_revenue',
+            label: 'Fulfilled Orders',
+            value: formatCount(fulfilledCount),
+            delta: `Out of ${formatCount(orders.length)} loaded`,
+            cardClass: 'kpi-card--total',
+            icon: <FileText size={18} color="#0A8754" />
+          },
       revenue_today: canViewFinancials
         ? {
             id: 'revenue_today',
-            label: todayRev > 0 ? 'Revenue Today' : 'Net Revenue',
-            value: revValue,
+            label: todayRev > 0 ? 'Revenue Today' : 'Recent Revenue',
+            value: todayRevValue,
             delta: pctDelta(
               todayRev,
               yestRev,
-              allRev > 0 ? `All-time: ${formatCurrency(allRev, currency, true)}` : '+5,50% from Yesterday'
+              allRev > 0 ? `All-time: ${formatCurrency(allRev, currency, true)}` : 'Today (PKT)'
             ),
             cardClass: 'kpi-card--revenue',
             icon: <CircleDollarSign size={18} color="#2F4898" />
