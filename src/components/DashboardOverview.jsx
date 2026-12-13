@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import {
   SlidersHorizontal,
-  CircleDollarSign,
   Wallet,
   FileText,
+  Truck,
+  CreditCard,
   Users,
   Calendar,
   ChevronDown,
@@ -21,19 +22,28 @@ import {
   ArrowUp,
   ArrowDown,
   Lock,
-  ShoppingBag
+  ShoppingBag,
+  MapPin,
+  Map
 } from 'lucide-react';
 import {
   ResponsiveContainer,
   AreaChart,
   Area,
+  BarChart,
+  Bar,
   XAxis,
   YAxis,
   Tooltip,
   CartesianGrid
 } from 'recharts';
 import { hasPermission } from '../data/rbac';
-import { formatCurrency, formatCount } from '../services/shopifyService';
+import {
+  detectPKProvince,
+  formatCount,
+  formatCurrency,
+  normalizePKCity
+} from '../services/shopifyService';
 import ModalDialog from './ModalDialog';
 
 function AnalyticsTooltip({ active, payload, label, currency }) {
@@ -61,6 +71,15 @@ function AnalyticsTooltip({ active, payload, label, currency }) {
   );
 }
 
+const PROVINCE_COLORS = [
+  '#0A8754',
+  '#3B5BDB',
+  '#06B6D4',
+  '#D97706',
+  '#7C3AED',
+  '#64748B'
+];
+
 export default function DashboardOverview({
   currentUser,
   currency,
@@ -76,10 +95,17 @@ export default function DashboardOverview({
   onNavigate,
   onAddProduct,
   onToggleProductSelect,
-  globalSearch
+  globalSearch,
+  datePreset,
+  startDate,
+  endDate,
+  onApplyDatePreset,
+  onSetStartDate,
+  onSetEndDate,
+  loading
 }) {
   const [customizeMode, setCustomizeMode] = useState(false);
-  const [analyticsPeriod, setAnalyticsPeriod] = useState('year');
+  const [analyticsPeriod, setAnalyticsPeriod] = useState('all');
   const [productSearch, setProductSearch] = useState('');
   const [productStatusFilter, setProductStatusFilter] = useState('all');
   const [draggedKpiId, setDraggedKpiId] = useState(null);
@@ -91,7 +117,7 @@ export default function DashboardOverview({
   // Add Product modal state
   const [addProductOpen, setAddProductOpen] = useState(false);
   const [newProdName, setNewProdName] = useState('');
-  const [newProdCategory, setNewProdCategory] = useState('Smartphones');
+  const [newProdCategory, setNewProdCategory] = useState('Apparel & Store');
   const [newProdPrice, setNewProdPrice] = useState('');
   const [newProdStock, setNewProdStock] = useState('');
 
@@ -102,7 +128,15 @@ export default function DashboardOverview({
   const canManageProducts = hasPermission(currentUser, 'manage_products');
   const canCustomize = hasPermission(currentUser, 'customize_dashboard');
 
-  // Reorder helper
+  const isDateFiltered = Boolean(startDate || endDate);
+
+  const activeRangeLabel = useMemo(() => {
+    if (!isDateFiltered) return 'All Time (Live Store)';
+    if (startDate && endDate && startDate === endDate) return `${startDate} (PKT)`;
+    return `${startDate || '...'} to ${endDate || '...'} (PKT)`;
+  }, [isDateFiltered, startDate, endDate]);
+
+  // Reorder helpers
   const reorderList = (list, fromId, toId) => {
     const next = [...list];
     const fromIdx = next.indexOf(fromId);
@@ -130,7 +164,7 @@ export default function DashboardOverview({
     onUpdateLayout({ ...layout, hiddenWidgets: nextHidden });
   };
 
-  // KPI definitions tailored to permission level & live Supabase Today/Yesterday metrics
+  // KPI definitions dynamically synchronized with selected custom date range & RBAC
   const kpiCatalog = useMemo(() => {
     const todayRev = Number(todaySummary?.net_revenue ?? 0);
     const yestRev = Number(yesterdaySummary?.net_revenue ?? 0);
@@ -140,27 +174,20 @@ export default function DashboardOverview({
     const yestOrd = Number(yesterdaySummary?.total_orders ?? 0);
     const allOrd = Number(summary?.total_orders ?? 0);
 
-    const todayCust = Number(todaySummary?.total_customers ?? 0);
-    const yestCust = Number(yesterdaySummary?.total_customers ?? 0);
+    const codCount = Number(summary?.cod_orders ?? 0);
+    const codRev = Number(summary?.cod_revenue ?? 0);
+    const paidCount = Number(summary?.cc_orders ?? 0);
+    const paidRev = Number(summary?.cc_revenue ?? 0);
     const allCust = Number(summary?.total_customers ?? 0);
 
     const pctDelta = (curr, prev, fallbackLabel) => {
-      if (prev > 0 && curr >= 0) {
+      if (!isDateFiltered && prev > 0 && curr >= 0) {
         const diff = ((curr - prev) / prev) * 100;
         const sign = diff >= 0 ? '+' : '';
-        return `${sign}${diff.toFixed(2).replace('.', ',')}% from Yesterday`;
+        return `${sign}${diff.toFixed(1)}% vs Yesterday`;
       }
       return fallbackLabel;
     };
-
-    const displayTodayRev = todayRev > 0 ? todayRev : allRev;
-    const displayOrd = todayOrd > 0 ? todayOrd : allOrd;
-    const displayCust = todayCust > 0 ? todayCust : allCust;
-
-    const totalRevValue = formatCurrency(allRev, currency, allRev >= 100000);
-    const todayRevValue = formatCurrency(displayTodayRev, currency, displayTodayRev >= 100000);
-    const ordersCount = formatCount(displayOrd);
-    const custCount = formatCount(displayCust);
 
     const pendingFulfillment = orders.filter(
       (o) => (o.fulfillment_status || 'unfulfilled') === 'unfulfilled'
@@ -173,12 +200,17 @@ export default function DashboardOverview({
       total_revenue: canViewFinancials
         ? {
             id: 'total_revenue',
-            label: 'Total Revenue',
-            value: totalRevValue,
-            delta:
-              allRev > 0
-                ? `${formatCurrency(allRev, currency)} · ${formatCount(allOrd)} orders`
-                : 'Live store cumulative sales',
+            label: isDateFiltered ? 'Selected Revenue' : 'Total Revenue',
+            value: formatCurrency(allRev, currency, allRev >= 100000),
+            delta: isDateFiltered
+              ? `Exact: ${formatCurrency(allRev, currency)}`
+              : todayRev > 0
+              ? `Today: ${formatCurrency(todayRev, currency, true)}${
+                  yestRev > 0
+                    ? ` (${pctDelta(todayRev, yestRev, '')})`
+                    : ''
+                }`
+              : `Exact: ${formatCurrency(allRev, currency)}`,
             cardClass: 'kpi-card--total',
             icon: <Wallet size={18} color="#0A8754" />
           }
@@ -190,107 +222,149 @@ export default function DashboardOverview({
             cardClass: 'kpi-card--total',
             icon: <FileText size={18} color="#0A8754" />
           },
-      revenue_today: canViewFinancials
-        ? {
-            id: 'revenue_today',
-            label: todayRev > 0 ? 'Revenue Today' : 'Recent Revenue',
-            value: todayRevValue,
-            delta: pctDelta(
-              todayRev,
-              yestRev,
-              allRev > 0 ? `All-time: ${formatCurrency(allRev, currency, true)}` : 'Today (PKT)'
-            ),
-            cardClass: 'kpi-card--revenue',
-            icon: <CircleDollarSign size={18} color="#2F4898" />
-          }
-        : {
-            id: 'revenue_today',
-            label: 'Pending Fulfillment',
-            value: formatCount(pendingFulfillment),
-            delta: 'Ready for dispatch',
-            cardClass: 'kpi-card--revenue',
-            icon: <ShoppingBag size={18} color="#2F4898" />
-          },
-      orders_complete: {
-        id: 'orders_complete',
-        label: todayOrd > 0 ? 'Orders Today' : 'Orders Complete',
-        value: ordersCount,
-        delta: pctDelta(
-          todayOrd,
-          yestOrd,
-          allOrd > 0 ? `All-time: ${formatCount(allOrd)} orders` : '+6,20% from Yesterday'
-        ),
+      total_orders: {
+        id: 'total_orders',
+        label: isDateFiltered ? 'Selected Orders' : 'Total Orders',
+        value: formatCount(allOrd),
+        delta: isDateFiltered
+          ? `${activeRangeLabel}`
+          : todayOrd > 0
+          ? `Today: ${formatCount(todayOrd)} (${pctDelta(todayOrd, yestOrd, '')})`
+          : `${formatCount(allOrd)} total orders`,
         cardClass: 'kpi-card--orders',
         icon: <FileText size={18} color="#0A8754" />
+      },
+      cod_orders: {
+        id: 'cod_orders',
+        label: 'COD Orders',
+        value: formatCount(codCount),
+        delta: canViewFinancials
+          ? `Value: ${formatCurrency(codRev, currency, true)}`
+          : 'Cash on Delivery (Pending)',
+        cardClass: 'kpi-card--cod',
+        icon: <Truck size={18} color="#B45309" />
+      },
+      paid_orders: {
+        id: 'paid_orders',
+        label: 'Paid Orders',
+        value: formatCount(paidCount),
+        delta: canViewFinancials
+          ? `Value: ${formatCurrency(paidRev, currency, true)}`
+          : 'Online / Card Paid',
+        cardClass: 'kpi-card--paid',
+        icon: <CreditCard size={18} color="#3B5BDB" />
       },
       returning_customer: canViewCustomers || canViewFinancials
         ? {
             id: 'returning_customer',
-            label: todayCust > 0 ? 'Customers Today' : 'Returning Customer',
-            value: custCount,
-            delta: pctDelta(
-              todayCust,
-              yestCust,
-              allCust > 0 ? `Total buyers: ${formatCount(allCust)}` : '+8,20% from Yesterday'
-            ),
+            label: isDateFiltered ? 'Unique Buyers' : 'Total Customers',
+            value: formatCount(allCust),
+            delta: isDateFiltered
+              ? 'Active in selected range'
+              : `Today: ${formatCount(todaySummary?.total_customers || 0)} buyers`,
             cardClass: 'kpi-card--customers',
             icon: <Users size={18} color="#3B5284" />
           }
         : {
             id: 'returning_customer',
-            label: 'Total Catalog SKUs',
-            value: formatCount(products.length),
-            delta: 'Active inventory items',
+            label: 'Pending Dispatch',
+            value: formatCount(pendingFulfillment),
+            delta: 'Awaiting fulfillment',
             cardClass: 'kpi-card--customers',
-            icon: <FileText size={18} color="#3B5284" />
+            icon: <ShoppingBag size={18} color="#3B5284" />
           }
     };
-  }, [summary, todaySummary, yesterdaySummary, currency, orders, products.length, canViewFinancials, canViewCustomers]);
+  }, [
+    summary,
+    todaySummary,
+    yesterdaySummary,
+    currency,
+    orders,
+    canViewFinancials,
+    canViewCustomers,
+    isDateFiltered,
+    activeRangeLabel
+  ]);
+
+  // Top Cities by Orders (computed from date-filtered orders)
+  const topCitiesData = useMemo(() => {
+    const map = {};
+    orders.forEach((o) => {
+      const city = normalizePKCity(o.customer_city || o.shipping_address?.city);
+      if (!map[city]) map[city] = { city, orders: 0, revenue: 0 };
+      map[city].orders += 1;
+      if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
+        map[city].revenue += Number(o.total_price || 0);
+      }
+    });
+    return Object.values(map)
+      .sort((a, b) => b.orders - a.orders)
+      .slice(0, 6);
+  }, [orders]);
+
+  // Top Provinces by Orders (computed from date-filtered orders)
+  const topProvincesData = useMemo(() => {
+    const map = {};
+    let total = 0;
+    orders.forEach((o) => {
+      const prov = detectPKProvince(o);
+      if (!map[prov]) map[prov] = { province: prov, orders: 0, revenue: 0 };
+      map[prov].orders += 1;
+      total += 1;
+      if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
+        map[prov].revenue += Number(o.total_price || 0);
+      }
+    });
+    return Object.values(map)
+      .sort((a, b) => b.orders - a.orders)
+      .slice(0, 6)
+      .map((item, idx) => ({
+        ...item,
+        share: total > 0 ? Math.round((item.orders / total) * 100) : 0,
+        color: PROVINCE_COLORS[idx % PROVINCE_COLORS.length]
+      }));
+  }, [orders]);
 
   // Period-filtered chart series
   const chartSeries = useMemo(() => {
-    if (analyticsPeriod === '7d') return analyticsData.slice(-5);
-    if (analyticsPeriod === '30d') return analyticsData.slice(-8);
+    if (analyticsPeriod === '7d') return analyticsData.slice(-7);
+    if (analyticsPeriod === '5d') return analyticsData.slice(-5);
     return analyticsData;
   }, [analyticsData, analyticsPeriod]);
 
-  // 36 segmented vertical pill bars matching the design
+  // 36 segmented vertical pill bars proportional to top 3 products
   const pillSegments = useMemo(() => {
     const items = [];
     for (let i = 0; i < 36; i++) {
       let color = '#0A8754';
-      let category = 'Smartphones';
-      if (i >= 12 && i < 26) {
+      let category = products[0]?.name || 'Top Product #1';
+      if (i >= 14 && i < 27) {
         color = '#3B5BDB';
-        category = 'Laptops';
-      } else if (i >= 26) {
+        category = products[1]?.name || 'Top Product #2';
+      } else if (i >= 27) {
         color = '#06B6D4';
-        category = 'Smart TVs';
+        category = products[2]?.name || 'Top Product #3';
       }
       items.push({ index: i, color, category });
     }
     return items;
-  }, []);
+  }, [products]);
 
   const topCategories = useMemo(() => {
-    const defaults = [
-      { label: 'Smartphones', units: 300, color: '#0A8754' },
-      { label: 'Laptops', units: 500, color: '#3B5BDB' },
-      { label: 'Smart TVs', units: 237, color: '#06B6D4' }
-    ];
-    if (!products || products.length === 0) return defaults;
+    if (!products || products.length === 0) return [];
     const colors = ['#0A8754', '#3B5BDB', '#06B6D4'];
     return products.slice(0, 3).map((p, i) => ({
       label: p.name,
-      units: p.unitsSold || p.stock || 0,
+      units: p.unitsSold || 0,
+      revenue: p.revenue || 0,
       color: colors[i % colors.length]
     }));
   }, [products]);
 
-  const totalUnitsSold = useMemo(() => {
-    const sum = products.reduce((acc, p) => acc + Number(p.unitsSold || 0), 0);
-    return sum > 0 ? sum : 10432;
-  }, [products]);
+  const totalUnitsSold = useMemo(
+    () => products.reduce((acc, p) => acc + Number(p.unitsSold || 0), 0),
+    [products]
+  );
 
   const filteredProducts = useMemo(() => {
     const q = (productSearch || globalSearch || '').trim().toLowerCase();
@@ -518,7 +592,7 @@ export default function DashboardOverview({
                     <div className="kpi-card__icon-box">{card.icon}</div>
                   </div>
 
-                  <div className="kpi-card__value">{card.value}</div>
+                  <div className="kpi-card__value" style={{ fontSize: 24 }}>{card.value}</div>
                   <div className="kpi-card__delta">{card.delta}</div>
                 </div>
               );
@@ -532,7 +606,7 @@ export default function DashboardOverview({
       return (
         <section
           key="analytics_row"
-          aria-label="Orders Analytics and Top Sales"
+          aria-label="Orders Analytics and Top Products"
           draggable={customizeMode}
           onDragStart={() => setDraggedSectionId('analytics_row')}
           onDragOver={(e) => {
@@ -559,7 +633,7 @@ export default function DashboardOverview({
           {customizeMode && (
             <div className="drag-toolbar">
               <span className="drag-handle">
-                <GripVertical size={13} /> Analytics &amp; Top Sales
+                <GripVertical size={13} /> Analytics &amp; Top Products
               </span>
               <div style={{ display: 'flex', gap: 4 }}>
                 <button
@@ -675,9 +749,9 @@ export default function DashboardOverview({
                       cursor: 'pointer'
                     }}
                   >
-                    <option value="year">This Year</option>
-                    <option value="30d">Last 30 Days</option>
-                    <option value="7d">Last 7 Days</option>
+                    <option value="all">Selected Range</option>
+                    <option value="7d">Recent 7 Buckets</option>
+                    <option value="5d">Recent 5 Buckets</option>
                   </select>
                   <ChevronDown
                     size={13}
@@ -709,7 +783,7 @@ export default function DashboardOverview({
                         tick={{ fontSize: 11.5, fill: '#94A3B8' }}
                         dy={6}
                       />
-                      <YAxis hide domain={[0, 'dataMax + 80000']} />
+                      <YAxis hide domain={[0, 'dataMax + 50000']} />
                       <Tooltip
                         content={<AnalyticsTooltip currency={currency} />}
                         cursor={{ stroke: '#CBD5E1', strokeDasharray: '4 4' }}
@@ -769,12 +843,12 @@ export default function DashboardOverview({
               )}
             </div>
 
-            {/* Top Sales Card */}
+            {/* Top Products / Top Sales Card */}
             <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
               <div>
                 <div className="surface-card__header" style={{ marginBottom: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <h2 className="surface-card__title">Top Sales</h2>
+                    <h2 className="surface-card__title">Top Products</h2>
                     <Info size={14} color="#94A3B8" />
                   </div>
                   <button
@@ -800,64 +874,302 @@ export default function DashboardOverview({
                   >
                     {formatCount(totalUnitsSold)}
                   </span>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--emerald)' }}>+512</span>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--emerald)' }}>
+                    Units Sold
+                  </span>
                 </div>
 
-                <div className="pill-bars" role="img" aria-label="Sales distribution across top categories">
+                <div className="pill-bars" role="img" aria-label="Sales distribution across top products">
                   {pillSegments.map((seg) => (
                     <div
                       key={seg.index}
                       className="pill-bar-segment"
                       style={{ backgroundColor: seg.color }}
-                      title={`${seg.category}`}
+                      title={seg.category}
                       onMouseEnter={() => setHoveredBarIdx(seg.index)}
                       onMouseLeave={() => setHoveredBarIdx(null)}
                     />
                   ))}
                 </div>
                 {hoveredBarIdx !== null && (
-                  <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: -8, marginBottom: 6 }}>
-                    Segment #{hoveredBarIdx + 1}: {pillSegments[hoveredBarIdx]?.category}
+                  <div
+                    style={{
+                      fontSize: 11,
+                      color: 'var(--text-muted)',
+                      marginTop: -8,
+                      marginBottom: 6,
+                      whiteSpace: 'nowrap',
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis'
+                    }}
+                  >
+                    {pillSegments[hoveredBarIdx]?.category}
                   </div>
                 )}
               </div>
 
               <div style={{ display: 'flex', flexDirection: 'column' }}>
-                {topCategories.map((cat, idx) => (
-                  <div
-                    key={idx}
-                    onClick={() => onNavigate(canViewProducts ? 'products' : 'orders')}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      padding: '10px 0',
-                      borderTop: idx > 0 ? '1px solid #F1F5F9' : 'none',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span
-                        style={{
-                          width: 9,
-                          height: 9,
-                          borderRadius: 2.5,
-                          background: cat.color,
-                          flexShrink: 0
-                        }}
-                      />
-                      <div>
-                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
-                          {cat.label}
-                        </div>
-                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                          {cat.units} Units
+                {topCategories.length > 0 ? (
+                  topCategories.map((cat, idx) => (
+                    <div
+                      key={idx}
+                      onClick={() => onNavigate(canViewProducts ? 'products' : 'orders')}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: 10,
+                        padding: '10px 0',
+                        borderTop: idx > 0 ? '1px solid #F1F5F9' : 'none',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+                        <span
+                          style={{
+                            width: 9,
+                            height: 9,
+                            borderRadius: 2.5,
+                            background: cat.color,
+                            flexShrink: 0
+                          }}
+                        />
+                        <div style={{ minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontSize: 13,
+                              fontWeight: 600,
+                              color: 'var(--text-primary)',
+                              whiteSpace: 'nowrap',
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis'
+                            }}
+                            title={cat.label}
+                          >
+                            {cat.label}
+                          </div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                            {formatCount(cat.units)} Units
+                            {canViewFinancials && cat.revenue > 0
+                              ? ` · ${formatCurrency(cat.revenue, currency, true)}`
+                              : ''}
+                          </div>
                         </div>
                       </div>
+                      <ExternalLink size={14} color="#94A3B8" style={{ flexShrink: 0 }} />
                     </div>
-                    <ExternalLink size={14} color="#94A3B8" />
+                  ))
+                ) : (
+                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)', padding: '12px 0' }}>
+                    No product sales recorded in this date range.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      );
+    }
+
+    if (sectionId === 'geo_row') {
+      return (
+        <section
+          key="geo_row"
+          aria-label="Top Cities and Top Provinces by Orders"
+          draggable={customizeMode}
+          onDragStart={() => setDraggedSectionId('geo_row')}
+          onDragOver={(e) => {
+            if (!customizeMode) return;
+            e.preventDefault();
+            setDragOverSectionId('geo_row');
+          }}
+          onDragLeave={() => setDragOverSectionId(null)}
+          onDrop={() => {
+            if (draggedSectionId && draggedSectionId !== 'geo_row') {
+              onUpdateLayout({
+                ...layout,
+                sectionOrder: reorderList(layout.sectionOrder, draggedSectionId, 'geo_row')
+              });
+            }
+            setDraggedSectionId(null);
+            setDragOverSectionId(null);
+          }}
+          className={`widget-shell ${customizeMode ? 'widget-shell--customizing' : ''} ${
+            dragOverSectionId === 'geo_row' ? 'widget-shell--drop-target' : ''
+          }`}
+          style={{ opacity: hiddenSet.has('geo_row') ? 0.45 : 1 }}
+        >
+          {customizeMode && (
+            <div className="drag-toolbar">
+              <span className="drag-handle">
+                <GripVertical size={13} /> Top Cities &amp; Top Provinces
+              </span>
+              <div style={{ display: 'flex', gap: 4 }}>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  style={{ padding: '3px 7px', fontSize: 11 }}
+                  onClick={() =>
+                    onUpdateLayout({
+                      ...layout,
+                      sectionOrder: stepItem(layout.sectionOrder, 'geo_row', -1)
+                    })
+                  }
+                  aria-label="Move Regional Section up"
+                >
+                  <ArrowUp size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  style={{ padding: '3px 7px', fontSize: 11 }}
+                  onClick={() =>
+                    onUpdateLayout({
+                      ...layout,
+                      sectionOrder: stepItem(layout.sectionOrder, 'geo_row', 1)
+                    })
+                  }
+                  aria-label="Move Regional Section down"
+                >
+                  <ArrowDown size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="btn-outline"
+                  style={{ padding: '3px 8px', fontSize: 11 }}
+                  onClick={() => toggleWidgetVisibility('geo_row')}
+                >
+                  {hiddenSet.has('geo_row') ? <Eye size={12} /> : <EyeOff size={12} />}
+                  {hiddenSet.has('geo_row') ? 'Show' : 'Hide'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="geo-grid">
+            {/* Top Cities by Orders */}
+            <div className="surface-card">
+              <div className="surface-card__header">
+                <div>
+                  <h2 className="surface-card__title">Top Cities Orders</h2>
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
+                    Highest order volume cities ({activeRangeLabel})
+                  </p>
+                </div>
+                <MapPin size={17} color="#0A8754" />
+              </div>
+
+              {topCitiesData.length > 0 ? (
+                <div style={{ width: '100%', height: 220 }}>
+                  <ResponsiveContainer>
+                    <BarChart
+                      data={topCitiesData}
+                      layout="vertical"
+                      margin={{ top: 4, right: 18, left: 6, bottom: 4 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#F1F5F9" />
+                      <XAxis
+                        type="number"
+                        axisLine={false}
+                        tickLine={false}
+                        tick={{ fontSize: 11, fill: '#94A3B8' }}
+                      />
+                      <YAxis
+                        dataKey="city"
+                        type="category"
+                        axisLine={false}
+                        tickLine={false}
+                        width={92}
+                        tick={{ fontSize: 12, fill: '#334155', fontWeight: 600 }}
+                      />
+                      <Tooltip
+                        formatter={(val, name, props) => {
+                          if (name === 'orders') {
+                            const revNote =
+                              canViewFinancials && props?.payload?.revenue
+                                ? ` · ${formatCurrency(props.payload.revenue, currency, true)}`
+                                : '';
+                            return [`${formatCount(val)} orders${revNote}`, 'Orders'];
+                          }
+                          return [val, name];
+                        }}
+                        contentStyle={{
+                          borderRadius: 10,
+                          border: '1px solid #E2E8F0',
+                          fontSize: 12
+                        }}
+                      />
+                      <Bar dataKey="orders" fill="#0A8754" radius={[0, 6, 6, 0]} barSize={18} />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              ) : (
+                <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                  No city order data for the selected date range.
+                </div>
+              )}
+            </div>
+
+            {/* Top Provinces by Orders */}
+            <div className="surface-card">
+              <div className="surface-card__header">
+                <div>
+                  <h2 className="surface-card__title">Top Province Orders</h2>
+                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
+                    Regional order distribution across Pakistan ({activeRangeLabel})
+                  </p>
+                </div>
+                <Map size={17} color="#3B5BDB" />
+              </div>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                {topProvincesData.map((item) => (
+                  <div key={item.province}>
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        fontSize: 12.5,
+                        marginBottom: 5
+                      }}
+                    >
+                      <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                        {item.province}
+                      </span>
+                      <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
+                        {formatCount(item.orders)} orders ({item.share}%)
+                        {canViewFinancials && item.revenue > 0
+                          ? ` · ${formatCurrency(item.revenue, currency, true)}`
+                          : ''}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        height: 8,
+                        borderRadius: 999,
+                        background: '#F1F5F9',
+                        overflow: 'hidden'
+                      }}
+                    >
+                      <div
+                        style={{
+                          width: `${Math.max(item.share, 3)}%`,
+                          height: '100%',
+                          borderRadius: 999,
+                          background: item.color,
+                          transition: 'width 0.3s ease'
+                        }}
+                      />
+                    </div>
                   </div>
                 ))}
+
+                {topProvincesData.length === 0 && (
+                  <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                    No province order data for the selected date range.
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -866,7 +1178,6 @@ export default function DashboardOverview({
     }
 
     if (sectionId === 'products_table') {
-      // If user is Order Manager without financial permissions, or Finance User without product permissions, show relevant data!
       if (!canViewProducts && canViewOrders) {
         return (
           <section key="products_table" className="surface-card">
@@ -944,7 +1255,7 @@ export default function DashboardOverview({
           {customizeMode && (
             <div className="drag-toolbar">
               <span className="drag-handle">
-                <GripVertical size={13} /> Products Table
+                <GripVertical size={13} /> Top Products Table
               </span>
               <div style={{ display: 'flex', gap: 4 }}>
                 <button
@@ -990,9 +1301,14 @@ export default function DashboardOverview({
 
           <div className="surface-card">
             <div className="surface-card__header">
-              <h2 className="surface-card__title" id="overview-products-heading">
-                Products
-              </h2>
+              <div>
+                <h2 className="surface-card__title" id="overview-products-heading">
+                  Top Products
+                </h2>
+                <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
+                  Ranked by units sold ({activeRangeLabel})
+                </p>
+              </div>
 
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
                 <label
@@ -1079,13 +1395,14 @@ export default function DashboardOverview({
                     </th>
                     <th>Product</th>
                     {canViewFinancials && <th>Price</th>}
+                    <th>Sold</th>
                     <th>Stock</th>
                     {canViewFinancials && <th>Revenue</th>}
                     <th>Status</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredProducts.map((item) => {
+                  {filteredProducts.slice(0, 12).map((item) => {
                     const pillClass =
                       item.status === 'In Stock'
                         ? 'status-pill--success'
@@ -1112,6 +1429,9 @@ export default function DashboardOverview({
                             {formatCurrency(item.price, currency)}
                           </td>
                         )}
+                        <td style={{ fontWeight: 700, color: 'var(--emerald)' }}>
+                          {formatCount(item.unitsSold)}
+                        </td>
                         <td style={{ fontWeight: 500 }}>{item.stock}</td>
                         {canViewFinancials && (
                           <td style={{ fontWeight: 600 }}>
@@ -1137,10 +1457,10 @@ export default function DashboardOverview({
                   {filteredProducts.length === 0 && (
                     <tr>
                       <td
-                        colSpan={canViewFinancials ? 6 : 4}
+                        colSpan={canViewFinancials ? 7 : 5}
                         style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}
                       >
-                        No products match your search or filter.
+                        No products match your search or selected date range.
                       </td>
                     </tr>
                   )}
@@ -1162,7 +1482,8 @@ export default function DashboardOverview({
         <div>
           <h1 className="page-header__title">Your Store at a Glance</h1>
           <p className="page-header__subtitle">
-            Real-time snapshot of revenue, orders, and customers
+            Real-time snapshot of revenue, COD &amp; paid orders, top cities, provinces, and products ·{' '}
+            <strong>{activeRangeLabel}</strong>
           </p>
         </div>
 
@@ -1181,6 +1502,97 @@ export default function DashboardOverview({
             >
               <span>{customizeMode ? 'Done Customizing' : 'Customize Widget'}</span>
               <SlidersHorizontal size={14} />
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Global Date Filter Bar: Custom Date updates ALL widgets & cards */}
+      <div
+        style={{
+          display: 'flex',
+          flexWrap: 'wrap',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: 10,
+          background: '#FFFFFF',
+          border: '1px solid var(--border-subtle)',
+          borderRadius: 12,
+          padding: '10px 14px',
+          boxShadow: 'var(--shadow-card)'
+        }}
+      >
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+          {[
+            { id: 'all', label: 'All Time' },
+            { id: 'today', label: 'Today' },
+            { id: 'yesterday', label: 'Yesterday' },
+            { id: '7d', label: 'Last 7 Days' },
+            { id: '30d', label: 'Last 30 Days' }
+          ].map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => onApplyDatePreset(p.id)}
+              style={{
+                padding: '6px 12px',
+                borderRadius: 8,
+                border: datePreset === p.id ? '1px solid var(--emerald)' : '1px solid var(--border-default)',
+                background: datePreset === p.id ? 'var(--emerald-soft)' : '#FFFFFF',
+                color: datePreset === p.id ? 'var(--emerald)' : 'var(--text-secondary)',
+                fontSize: 12,
+                fontWeight: 600,
+                cursor: 'pointer'
+              }}
+            >
+              {p.label}
+            </button>
+          ))}
+          {loading && (
+            <span style={{ fontSize: 11.5, color: 'var(--emerald)', fontWeight: 600, marginInlineStart: 6 }}>
+              Updating...
+            </span>
+          )}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              background: '#F8FAFC',
+              padding: '5px 10px',
+              borderRadius: 9,
+              border: '1px solid var(--border-default)'
+            }}
+          >
+            <Calendar size={14} color="#64748B" />
+            <input
+              type="date"
+              aria-label="Dashboard start date"
+              value={startDate}
+              onChange={(e) => onSetStartDate(e.target.value)}
+              style={{ border: 'none', background: 'transparent', fontSize: 12, color: 'var(--text-primary)', outline: 'none' }}
+            />
+            <span style={{ color: '#94A3B8', fontSize: 11.5 }}>to</span>
+            <input
+              type="date"
+              aria-label="Dashboard end date"
+              value={endDate}
+              onChange={(e) => onSetEndDate(e.target.value)}
+              style={{ border: 'none', background: 'transparent', fontSize: 12, color: 'var(--text-primary)', outline: 'none' }}
+            />
+          </div>
+
+          {isDateFiltered && (
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => onApplyDatePreset('all')}
+              style={{ color: '#DC2626', borderColor: '#FECACA', background: '#FEF2F2', padding: '5px 10px', fontSize: 12 }}
+            >
+              <RotateCcw size={12} /> Clear Date
             </button>
           )}
         </div>
@@ -1220,7 +1632,7 @@ export default function DashboardOverview({
         onClose={() => setAddProductOpen(false)}
         titleId="add-product-dialog-title"
         title="Add New Product"
-        subtitle="Add a product to your Corelystic catalog"
+        subtitle="Add a product to your edenrobe catalog"
       >
         <form onSubmit={handleCreateProduct} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
@@ -1237,7 +1649,7 @@ export default function DashboardOverview({
               autofocus
               value={newProdName}
               onChange={(e) => setNewProdName(e.target.value)}
-              placeholder="e.g. PlayStation 5 Slim Bundle"
+              placeholder="e.g. Embroidered Khaddar Suit 3PC"
               style={{
                 width: '100%',
                 padding: '9px 12px',
@@ -1269,10 +1681,10 @@ export default function DashboardOverview({
                   background: '#FFFFFF'
                 }}
               >
-                <option value="Smartphones">Smartphones</option>
-                <option value="Laptops">Laptops</option>
-                <option value="Smart TVs">Smart TVs</option>
-                <option value="Gaming">Gaming</option>
+                <option value="Apparel & Store">Apparel &amp; Store</option>
+                <option value="Men">Men</option>
+                <option value="Women">Women</option>
+                <option value="Kids">Kids</option>
                 <option value="Accessories">Accessories</option>
               </select>
             </div>
@@ -1292,7 +1704,7 @@ export default function DashboardOverview({
                 required
                 value={newProdPrice}
                 onChange={(e) => setNewProdPrice(e.target.value)}
-                placeholder="299.00"
+                placeholder="4990"
                 style={{
                   width: '100%',
                   padding: '9px 12px',

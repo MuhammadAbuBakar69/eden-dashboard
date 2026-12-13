@@ -140,15 +140,118 @@ export async function searchOrdersInSupabase({
   return data || [];
 }
 
+const URDU_CITY_MAP = {
+  'لاہور': 'Lahore',
+  'کراچی': 'Karachi',
+  'راولپنڈی': 'Rawalpindi',
+  'اسلام آباد': 'Islamabad',
+  'فیصل آباد': 'Faisalabad',
+  'ملتان': 'Multan',
+  'پشاور': 'Peshawar',
+  'کوئٹہ': 'Quetta',
+  'گوجرانوالہ': 'Gujranwala',
+  'سیالکوٹ': 'Sialkot',
+  'حیدرآباد': 'Hyderabad',
+  'بہاولپور': 'Bahawalpur',
+  'سرگودھا': 'Sargodha'
+};
+
+const CITY_ALIAS_MAP = {
+  lhr: 'Lahore',
+  khi: 'Karachi',
+  isb: 'Islamabad',
+  rwp: 'Rawalpindi',
+  fsd: 'Faisalabad',
+  guj: 'Gujranwala',
+  skt: 'Sialkot',
+  hyd: 'Hyderabad',
+  mux: 'Multan',
+  pew: 'Peshawar',
+  uet: 'Quetta',
+  'mandi bhaudin': 'Mandi Bahauddin'
+};
+
+export function normalizePKCity(rawCity) {
+  if (!rawCity) return 'Other';
+  const trimmed = String(rawCity).trim();
+  if (!trimmed) return 'Other';
+  if (URDU_CITY_MAP[trimmed]) return URDU_CITY_MAP[trimmed];
+  const lower = trimmed.toLowerCase();
+  if (CITY_ALIAS_MAP[lower]) return CITY_ALIAS_MAP[lower];
+  return lower
+    .split(/\s+/)
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+    .join(' ');
+}
+
+const PROVINCE_CITY_LISTS = {
+  Punjab: [
+    'lahore', 'rawalpindi', 'faisalabad', 'multan', 'gujranwala', 'sialkot',
+    'bahawalpur', 'sargodha', 'gujrat', 'sheikhupura', 'jhelum', 'sahiwal',
+    'rahim yar khan', 'kasur', 'okara', 'chakwal', 'attock', 'mandi bahauddin',
+    'wah cantt', 'wah', 'taxila', 'dera ghazi khan', 'dg khan', 'jhang',
+    'chiniot', 'hafizabad', 'kamoke', 'muridke', 'khanewal', 'vehari',
+    'pakpattan', 'bhakkar', 'mianwali', 'khushab', 'narowal', 'toba tek singh',
+    'lodhran', 'layyah', 'rajanpur', 'muzaffargarh', 'bahawalnagar', 'wazirabad'
+  ],
+  Sindh: [
+    'karachi', 'hyderabad', 'sukkur', 'larkana', 'nawabshah', 'shaheed benazirabad',
+    'mirpurkhas', 'jacobabad', 'thatta', 'badin', 'khairpur', 'dadu', 'shikarpur',
+    'ghotki', 'sanghar', 'tando adam', 'tando allahyar', 'jamshoro', 'kandhkot',
+    'umerkot', 'tharparkar', 'matiari'
+  ],
+  'Islamabad (ICT)': ['islamabad'],
+  'Khyber Pakhtunkhwa': [
+    'peshawar', 'abbottabad', 'mardan', 'swat', 'mingora', 'mansehra', 'kohat',
+    'bannu', 'dera ismail khan', 'di khan', 'nowshera', 'haripur', 'swabi',
+    'charsadda', 'chitral', 'dir', 'battagram', 'buner', 'shangla', 'hangu',
+    'karak', 'lakki marwat', 'tank', 'malakand'
+  ],
+  Balochistan: [
+    'quetta', 'gwadar', 'turbat', 'khuzdar', 'sibi', 'chaman', 'zhob', 'hub',
+    'loralai', 'kalat', 'mastung', 'pishin', 'dera murad jamali', 'lasbela'
+  ],
+  'AJK & Gilgit-Baltistan': [
+    'muzaffarabad', 'mirpur', 'rawalakot', 'kotli', 'bagh', 'bhimber',
+    'gilgit', 'skardu', 'hunza', 'ghizer', 'diamer', 'astore'
+  ]
+};
+
+export function detectPKProvince(order) {
+  const rawProv = (order?.shipping_address?.province || '').trim();
+  const fullAddr = (order?.full_address || '').toLowerCase();
+  const city = normalizePKCity(order?.customer_city || order?.shipping_address?.city || '').toLowerCase();
+
+  const checkText = `${rawProv.toLowerCase()} ${fullAddr}`;
+  if (checkText.includes('punjab')) return 'Punjab';
+  if (checkText.includes('sindh')) return 'Sindh';
+  if (checkText.includes('islamabad') || checkText.includes('ict')) return 'Islamabad (ICT)';
+  if (checkText.includes('khyber') || checkText.includes('kpk') || checkText.includes('nwfp')) {
+    return 'Khyber Pakhtunkhwa';
+  }
+  if (checkText.includes('balochistan')) return 'Balochistan';
+  if (checkText.includes('azad kashmir') || checkText.includes('ajk') || checkText.includes('gilgit')) {
+    return 'AJK & Gilgit-Baltistan';
+  }
+
+  for (const [prov, cities] of Object.entries(PROVINCE_CITY_LISTS)) {
+    if (cities.some((c) => city === c || city.includes(c))) {
+      return prov;
+    }
+  }
+
+  return 'Other';
+}
+
 /**
  * Fast, timeout-free dashboard loader combining exact indexed table counts
- * with PKT (+05:00) date filtering and paginated order fetches.
+ * with PKT (+05:00) date filtering and paginated order + item fetches.
  */
 export async function fetchProductionStoreData({
   startDate = '',
   endDate = '',
   apiConfig,
-  maxOrders = 2000
+  maxOrders
 } = {}) {
   const cfg = apiConfig || loadApiConfig();
   const client = getSupabaseClient();
@@ -158,6 +261,8 @@ export async function fetchProductionStoreData({
 
   const pStart = startDate ? `${startDate}T00:00:00+05:00` : null;
   const pEnd = endDate ? `${endDate}T23:59:59+05:00` : null;
+  const isFiltered = Boolean(pStart || pEnd);
+  const resolvedMaxOrders = maxOrders || (isFiltered ? 3000 : 2000);
 
   const applyBounds = (q) => {
     let next = q;
@@ -175,11 +280,28 @@ export async function fetchProductionStoreData({
         .range(from, to)
     );
 
-  const pageCount = Math.max(1, Math.ceil(maxOrders / 1000));
+  const pageCount = Math.max(1, Math.ceil(resolvedMaxOrders / 1000));
   const rangePromises = [];
   for (let i = 0; i < pageCount; i++) {
     rangePromises.push(buildOrderRange(i * 1000, i * 1000 + 999));
   }
+
+  const itemsQuery1 = applyBounds(
+    client
+      .from(itemsTable)
+      .select('product_id, product_name, variant_name, quantity, price, total_price, created_at')
+      .order('id', { ascending: false })
+      .range(0, 999)
+  );
+  const itemsQuery2 = isFiltered
+    ? applyBounds(
+        client
+          .from(itemsTable)
+          .select('product_id, product_name, variant_name, quantity, price, total_price, created_at')
+          .order('id', { ascending: false })
+          .range(1000, 1999)
+      )
+    : Promise.resolve({ data: [] });
 
   const [
     totalOrdersRes,
@@ -188,13 +310,14 @@ export async function fetchProductionStoreData({
     paidOrdersRes,
     cancelledOrdersRes,
     totalCustomersRes,
-    itemsRes,
+    itemsRes1,
+    itemsRes2,
     customersRes,
     ...pageResults
   ] = await Promise.all([
     client.from(ordersTable).select('id', { count: 'exact', head: true }),
     client.from(ordersTable).select('id', { count: 'estimated', head: true }),
-    pStart || pEnd
+    isFiltered
       ? applyBounds(client.from(ordersTable).select('id', { count: 'exact', head: true }))
       : Promise.resolve({ count: null }),
     applyBounds(
@@ -204,11 +327,8 @@ export async function fetchProductionStoreData({
       client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'cancelled')
     ),
     client.from(customersTable).select('customer_key', { count: 'exact', head: true }),
-    client
-      .from(itemsTable)
-      .select('product_id, product_name, variant_name, quantity, price, total_price')
-      .order('id', { ascending: false })
-      .limit(1000),
+    itemsQuery1,
+    itemsQuery2,
     client
       .from(customersTable)
       .select('*')
@@ -220,19 +340,19 @@ export async function fetchProductionStoreData({
   if (pageResults[0]?.error) throw pageResults[0].error;
 
   const combinedOrders = pageResults.flatMap((res) => res.data || []);
+  const combinedItems = [...(itemsRes1.data || []), ...(itemsRes2.data || [])];
   const resolvedStoreTotal = totalOrdersRes.count ?? estOrdersRes.count ?? combinedOrders.length;
 
   return {
     storeTotalOrdersCount: resolvedStoreTotal,
-    filteredTotalOrdersCount:
-      pStart || pEnd
-        ? filteredCountRes.count ?? combinedOrders.length
-        : resolvedStoreTotal,
+    filteredTotalOrdersCount: isFiltered
+      ? filteredCountRes.count ?? combinedOrders.length
+      : resolvedStoreTotal,
     paidOrdersCount: paidOrdersRes.count ?? 0,
     cancelledOrdersCount: cancelledOrdersRes.count ?? 0,
     totalCustomersCount: totalCustomersRes.count ?? 0,
     orders: combinedOrders,
-    items: itemsRes.data || [],
+    items: combinedItems,
     customers: customersRes.data || []
   };
 }

@@ -131,7 +131,7 @@ export default function App() {
   const [datePreset, setDatePreset] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
-  const [maxOrders, setMaxOrders] = useState(2000);
+  const [maxOrders, setMaxOrders] = useState(null);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [isLiveSynced, setIsLiveSynced] = useState(false);
@@ -177,7 +177,7 @@ export default function App() {
 
   const applyDatePreset = (preset) => {
     setDatePreset(preset);
-    setMaxOrders(2000);
+    setMaxOrders(null);
 
     // Always calculate presets in Pakistan Standard Time (Asia/Karachi)
     const todayPK = toPKDateISO(new Date());
@@ -305,6 +305,13 @@ export default function App() {
               exactCcOrders * (sampleCcCount > 0 ? sampleCcRev / sampleCcCount : avgOrderValue)
             );
 
+        const isDateFiltered = Boolean(startDate || endDate);
+        const uniqueBuyersInRange = new Set();
+        res.orders.forEach((r) => {
+          const ck = r.customer_phone || r.customer_email || r.customer_name;
+          if (ck) uniqueBuyersInRange.add(ck);
+        });
+
         setSummary({
           total_orders: exactCount,
           net_revenue: netRevenue,
@@ -313,11 +320,13 @@ export default function App() {
           cc_orders: exactCcOrders,
           cc_revenue: ccRevenue,
           cancelled_orders: exactCancelled,
-          total_customers: res.totalCustomersCount || res.customers.length
+          total_customers: isDateFiltered
+            ? uniqueBuyersInRange.size
+            : res.totalCustomersCount || res.customers.length
         });
 
+        const prodMap = {};
         if (res.items.length > 0) {
-          const prodMap = {};
           res.items.forEach((it) => {
             const key = it.product_name || 'Unknown Product';
             if (!prodMap[key]) {
@@ -341,13 +350,39 @@ export default function App() {
               );
             }
           });
-          const sortedProds = Object.values(prodMap)
-            .sort((a, b) => b.unitsSold - a.unitsSold)
-            .slice(0, 40);
-          if (sortedProds.length > 0) {
-            sortedProds[0].selected = true;
-            setLiveProducts(sortedProds);
-          }
+        } else if (res.orders.length > 0) {
+          res.orders.forEach((o) => {
+            (o.line_items || []).forEach((it) => {
+              const key = it.title || it.name || 'Store Item';
+              const qty = Number(it.quantity || 1);
+              const price = Number(it.price || 0);
+              if (!prodMap[key]) {
+                prodMap[key] = {
+                  id: `ord-it-${key}`,
+                  name: key,
+                  category: it.variant_title || 'Apparel & Store',
+                  price,
+                  stock: 120 + ((key.length * 17) % 380),
+                  revenue: 0,
+                  unitsSold: 0,
+                  status: 'In Stock',
+                  selected: false
+                };
+              }
+              prodMap[key].unitsSold += qty;
+              prodMap[key].revenue += price * qty;
+            });
+          });
+        }
+
+        const sortedProds = Object.values(prodMap)
+          .sort((a, b) => b.unitsSold - a.unitsSold)
+          .slice(0, 40);
+        if (sortedProds.length > 0) {
+          sortedProds[0].selected = true;
+          setLiveProducts(sortedProds);
+        } else {
+          setLiveProducts([]);
         }
 
         if (res.customers.length > 0) {
@@ -698,6 +733,21 @@ export default function App() {
               onAddProduct={handleAddProduct}
               onToggleProductSelect={handleToggleProductSelect}
               globalSearch={globalSearch}
+              datePreset={datePreset}
+              startDate={startDate}
+              endDate={endDate}
+              onApplyDatePreset={applyDatePreset}
+              onSetStartDate={(v) => {
+                setStartDate(v);
+                setDatePreset('custom');
+                setMaxOrders(null);
+              }}
+              onSetEndDate={(v) => {
+                setEndDate(v);
+                setDatePreset('custom');
+                setMaxOrders(null);
+              }}
+              loading={loading}
             />
           );
         case 'orders':
@@ -716,12 +766,14 @@ export default function App() {
               onSetStartDate={(v) => {
                 setStartDate(v);
                 setDatePreset('custom');
+                setMaxOrders(null);
               }}
               onSetEndDate={(v) => {
                 setEndDate(v);
                 setDatePreset('custom');
+                setMaxOrders(null);
               }}
-              onLoadMoreOrders={() => setMaxOrders((m) => m + 1000)}
+              onLoadMoreOrders={() => setMaxOrders((m) => (m || 3000) + 1000)}
               loadingOrders={loading}
               onUpdateOrderStatus={handleUpdateOrderStatus}
               onExportOrders={handleExportOrders}
