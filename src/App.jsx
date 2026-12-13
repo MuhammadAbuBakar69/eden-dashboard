@@ -218,316 +218,316 @@ export default function App() {
           maxOrders
         });
 
-          setIsLiveSynced(true);
-          setStoreTotalOrders((prev) =>
-            res.storeTotalOrdersCount > prev || prev === 0 ? res.storeTotalOrdersCount : prev
-          );
-          setFilteredTotalOrders(res.filteredTotalOrdersCount);
-          setRawOrders(res.orders);
+        setIsLiveSynced(true);
+        setStoreTotalOrders((prev) =>
+          res.storeTotalOrdersCount > prev || prev === 0 ? res.storeTotalOrdersCount : prev
+        );
+        setFilteredTotalOrders(res.filteredTotalOrdersCount);
+        setRawOrders(res.orders);
 
-          // Today & Yesterday KPIs in Pakistan Standard Time
-          if (!startDate && !endDate) {
-            const todayKey = toPKDateISO(new Date());
-            const [y, m, d] = todayKey.split('-').map(Number);
-            const yestKey = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().split('T')[0];
+        // Today & Yesterday KPIs in Pakistan Standard Time
+        if (!startDate && !endDate) {
+          const todayKey = toPKDateISO(new Date());
+          const [y, m, d] = todayKey.split('-').map(Number);
+          const yestKey = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().split('T')[0];
 
-            const calcBucket = (rows) => {
-              let rev = 0;
-              const custSet = new Set();
-              rows.forEach((r) => {
-                if (r.financial_status !== 'cancelled' && r.financial_status !== 'voided') {
-                  rev += Number(r.total_price || 0);
-                }
-                const ck = r.customer_phone || r.customer_email || r.customer_name;
-                if (ck) custSet.add(ck);
-              });
-              return {
-                net_revenue: rev,
-                total_orders: rows.length,
-                total_customers: custSet.size
-              };
+          const calcBucket = (rows) => {
+            let rev = 0;
+            const custSet = new Set();
+            rows.forEach((r) => {
+              if (r.financial_status !== 'cancelled' && r.financial_status !== 'voided') {
+                rev += Number(r.total_price || 0);
+              }
+              const ck = r.customer_phone || r.customer_email || r.customer_name;
+              if (ck) custSet.add(ck);
+            });
+            return {
+              net_revenue: rev,
+              total_orders: rows.length,
+              total_customers: custSet.size
             };
+          };
 
-            const todayRows = res.orders.filter(
-                (r) => r.created_at && toPKDateISO(r.created_at) === todayKey
+          const todayRows = res.orders.filter(
+            (r) => r.created_at && toPKDateISO(r.created_at) === todayKey
           );
-  const yestRows = res.orders.filter(
-      (r) => r.created_at && toPKDateISO(r.created_at) === yestKey
+          const yestRows = res.orders.filter(
+            (r) => r.created_at && toPKDateISO(r.created_at) === yestKey
           );
 
-  setTodaySummary(calcBucket(todayRows));
-  setYesterdaySummary(calcBucket(yestRows));
-}
+          setTodaySummary(calcBucket(todayRows));
+          setYesterdaySummary(calcBucket(yestRows));
+        }
 
-// Aggregate financials from fetched orders & exact counts
-let sampleNetRev = 0;
-let sampleValidCount = 0;
-let sampleCodRev = 0;
-let sampleCodCount = 0;
-let sampleCcRev = 0;
-let sampleCcCount = 0;
+        // Aggregate financials from fetched orders & exact counts
+        let sampleNetRev = 0;
+        let sampleValidCount = 0;
+        let sampleCodRev = 0;
+        let sampleCodCount = 0;
+        let sampleCcRev = 0;
+        let sampleCcCount = 0;
 
-res.orders.forEach((r) => {
-  const val = Number(r.total_price || 0);
-  if (r.financial_status !== 'cancelled' && r.financial_status !== 'voided') {
-    sampleNetRev += val;
-    sampleValidCount++;
-  }
-  if (r.financial_status === 'pending') {
-    sampleCodCount++;
-    sampleCodRev += val;
-  } else if (r.financial_status === 'paid') {
-    sampleCcCount++;
-    sampleCcRev += val;
-  }
-});
+        res.orders.forEach((r) => {
+          const val = Number(r.total_price || 0);
+          if (r.financial_status !== 'cancelled' && r.financial_status !== 'voided') {
+            sampleNetRev += val;
+            sampleValidCount++;
+          }
+          if (r.financial_status === 'pending') {
+            sampleCodCount++;
+            sampleCodRev += val;
+          } else if (r.financial_status === 'paid') {
+            sampleCcCount++;
+            sampleCcRev += val;
+          }
+        });
 
-const avgOrderValue = sampleValidCount > 0 ? sampleNetRev / sampleValidCount : 0;
-const exactCount = res.filteredTotalOrdersCount || res.orders.length;
-const exactCcOrders = res.paidOrdersCount || sampleCcCount;
-const exactCancelled = res.cancelledOrdersCount || 0;
-const exactCodOrders = Math.max(0, exactCount - exactCcOrders - exactCancelled);
+        const avgOrderValue = sampleValidCount > 0 ? sampleNetRev / sampleValidCount : 0;
+        const exactCount = res.filteredTotalOrdersCount || res.orders.length;
+        const exactCcOrders = res.paidOrdersCount || sampleCcCount;
+        const exactCancelled = res.cancelledOrdersCount || 0;
+        const exactCodOrders = Math.max(0, exactCount - exactCcOrders - exactCancelled);
 
-const netRevenue =
-  exactCount <= res.orders.length
-    ? sampleNetRev
+        const netRevenue =
+          exactCount <= res.orders.length
+            ? sampleNetRev
             : Math.round((exactCount - exactCancelled) * avgOrderValue);
-const codRevenue =
-  exactCount <= res.orders.length
-    ? sampleCodRev
-    : Math.round(
-      exactCodOrders * (sampleCodCount > 0 ? sampleCodRev / sampleCodCount : avgOrderValue)
-    );
-const ccRevenue =
-  exactCount <= res.orders.length
-    ? sampleCcRev
-    : Math.round(
-      exactCcOrders * (sampleCcCount > 0 ? sampleCcRev / sampleCcCount : avgOrderValue)
-    );
+        const codRevenue =
+          exactCount <= res.orders.length
+            ? sampleCodRev
+            : Math.round(
+              exactCodOrders * (sampleCodCount > 0 ? sampleCodRev / sampleCodCount : avgOrderValue)
+            );
+        const ccRevenue =
+          exactCount <= res.orders.length
+            ? sampleCcRev
+            : Math.round(
+              exactCcOrders * (sampleCcCount > 0 ? sampleCcRev / sampleCcCount : avgOrderValue)
+            );
 
-setSummary({
-  total_orders: exactCount,
-  net_revenue: netRevenue,
-  cod_orders: exactCodOrders,
-  cod_revenue: codRevenue,
-  cc_orders: exactCcOrders,
-  cc_revenue: ccRevenue,
-  cancelled_orders: exactCancelled,
-  total_customers: res.totalCustomersCount || res.customers.length
-});
+        setSummary({
+          total_orders: exactCount,
+          net_revenue: netRevenue,
+          cod_orders: exactCodOrders,
+          cod_revenue: codRevenue,
+          cc_orders: exactCcOrders,
+          cc_revenue: ccRevenue,
+          cancelled_orders: exactCancelled,
+          total_customers: res.totalCustomersCount || res.customers.length
+        });
 
-if (res.items.length > 0) {
-  const prodMap = {};
-  res.items.forEach((it) => {
-    const key = it.product_name || 'Unknown Product';
-    if (!prodMap[key]) {
-      prodMap[key] = {
-        id: `sb-${it.product_id || key}`,
-        name: key,
-        category: it.variant_name || 'Apparel & Store',
-        price: Number(it.price || 0),
-        stock: 120 + ((key.length * 17) % 380),
-        revenue: 0,
-        unitsSold: 0,
-        status: 'In Stock',
-        selected: false
-      };
-    }
-    prodMap[key].unitsSold += Number(it.quantity || 0);
-    prodMap[key].revenue += Number(it.total_price || 0);
-    if (!prodMap[key].price && prodMap[key].unitsSold > 0) {
-      prodMap[key].price = Number(
-        (prodMap[key].revenue / prodMap[key].unitsSold).toFixed(2)
-      );
-    }
-  });
-  const sortedProds = Object.values(prodMap)
-    .sort((a, b) => b.unitsSold - a.unitsSold)
-    .slice(0, 40);
-  if (sortedProds.length > 0) {
-    sortedProds[0].selected = true;
-    setLiveProducts(sortedProds);
-  }
-}
+        if (res.items.length > 0) {
+          const prodMap = {};
+          res.items.forEach((it) => {
+            const key = it.product_name || 'Unknown Product';
+            if (!prodMap[key]) {
+              prodMap[key] = {
+                id: `sb-${it.product_id || key}`,
+                name: key,
+                category: it.variant_name || 'Apparel & Store',
+                price: Number(it.price || 0),
+                stock: 120 + ((key.length * 17) % 380),
+                revenue: 0,
+                unitsSold: 0,
+                status: 'In Stock',
+                selected: false
+              };
+            }
+            prodMap[key].unitsSold += Number(it.quantity || 0);
+            prodMap[key].revenue += Number(it.total_price || 0);
+            if (!prodMap[key].price && prodMap[key].unitsSold > 0) {
+              prodMap[key].price = Number(
+                (prodMap[key].revenue / prodMap[key].unitsSold).toFixed(2)
+              );
+            }
+          });
+          const sortedProds = Object.values(prodMap)
+            .sort((a, b) => b.unitsSold - a.unitsSold)
+            .slice(0, 40);
+          if (sortedProds.length > 0) {
+            sortedProds[0].selected = true;
+            setLiveProducts(sortedProds);
+          }
+        }
 
-if (res.customers.length > 0) {
-  setCustomers(res.customers);
-}
+        if (res.customers.length > 0) {
+          setCustomers(res.customers);
+        }
       } catch (err) {
-  setSyncError(err?.message || 'Unable to reach Supabase right now.');
-} finally {
-  setInitialLoading(false);
-  if (!silent) setLoading(false);
-}
+        setSyncError(err?.message || 'Unable to reach Supabase right now.');
+      } finally {
+        setInitialLoading(false);
+        if (!silent) setLoading(false);
+      }
     },
-[startDate, endDate, apiConfig, maxOrders]
+    [startDate, endDate, apiConfig, maxOrders]
   );
 
-useEffect(() => {
-  const timer = setTimeout(() => {
-    fetchDashboardData(false);
-  }, 0);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      fetchDashboardData(false);
+    }, 0);
 
-  const client = getSupabaseClient();
-  const ordersTable = apiConfig.ordersTable || 'shopify_orders';
+    const client = getSupabaseClient();
+    const ordersTable = apiConfig.ordersTable || 'shopify_orders';
 
-  const channel = client
-    .channel('edenrobe-orders-realtime')
-    .on(
-      'postgres_changes',
-      { event: '*', schema: 'public', table: ordersTable },
-      (payload) => {
-        if (payload.eventType === 'INSERT' && payload.new) {
-          // Only prepend live orders if they match active PKT date filters
-          const rowPK = payload.new.created_at ? toPKDateISO(payload.new.created_at) : '';
-          const matchesStart = !startDate || (rowPK && rowPK >= startDate);
-          const matchesEnd = !endDate || (rowPK && rowPK <= endDate);
+    const channel = client
+      .channel('edenrobe-orders-realtime')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: ordersTable },
+        (payload) => {
+          if (payload.eventType === 'INSERT' && payload.new) {
+            // Only prepend live orders if they match active PKT date filters
+            const rowPK = payload.new.created_at ? toPKDateISO(payload.new.created_at) : '';
+            const matchesStart = !startDate || (rowPK && rowPK >= startDate);
+            const matchesEnd = !endDate || (rowPK && rowPK <= endDate);
 
-          setStoreTotalOrders((c) => c + 1);
-          if (matchesStart && matchesEnd) {
-            setFilteredTotalOrders((c) => c + 1);
-            setRawOrders((prev) =>
-              prev.some((item) => item.id === payload.new.id) ? prev : [payload.new, ...prev]
-            );
-          }
-        } else if (payload.eventType === 'UPDATE' && payload.new) {
+            setStoreTotalOrders((c) => c + 1);
+            if (matchesStart && matchesEnd) {
+              setFilteredTotalOrders((c) => c + 1);
+              setRawOrders((prev) =>
+                prev.some((item) => item.id === payload.new.id) ? prev : [payload.new, ...prev]
+              );
+            }
+          } else if (payload.eventType === 'UPDATE' && payload.new) {
             setRawOrders((prev) =>
               prev.map((item) => (item.id === payload.new.id ? payload.new : item))
             );
+          }
         }
-      }
-    )
-    .subscribe();
+      )
+      .subscribe();
 
-  const interval = setInterval(() => {
-    fetchDashboardData(true);
-  }, 20000);
+    const interval = setInterval(() => {
+      fetchDashboardData(true);
+    }, 20000);
 
-  return () => {
-    clearTimeout(timer);
-    client.removeChannel(channel);
-    clearInterval(interval);
-  };
+    return () => {
+      clearTimeout(timer);
+      client.removeChannel(channel);
+      clearInterval(interval);
+    };
   }, [fetchDashboardData, apiConfig, startDate, endDate]);
 
-// Analytics Curve Data from Live Orders (Daily or Hourly buckets in PKT)
-const analyticsData = useMemo(() => {
-  const byDay = {};
-  orders.forEach((o) => {
-    if (!o.created_at) return;
-    const d = new Date(o.created_at);
-    if (Number.isNaN(d.getTime())) return;
-    const isoDay = toPKDateISO(d);
-    const label = d.toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      timeZone: 'Asia/Karachi'
-    });
-    if (!byDay[isoDay]) {
-      byDay[isoDay] = { key: isoDay, label, dateLabel: label, income: 0, expense: 0 };
-    }
-    const val = Number(o.total_price || 0);
-    if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
-      byDay[isoDay].income += val;
-      byDay[isoDay].expense += Math.round(val * 0.45);
-    }
-  });
-
-  const dayEntries = Object.values(byDay).sort((a, b) => a.key.localeCompare(b.key));
-  if (dayEntries.length >= 3) {
-    return dayEntries.slice(-14);
-  }
-
-  const byHour = {};
-  orders.forEach((o) => {
-    if (!o.created_at) return;
-    const d = new Date(o.created_at);
-    if (Number.isNaN(d.getTime())) return;
-    const pkParts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: 'Asia/Karachi',
-      month: 'short',
-      day: '2-digit',
-      hour: '2-digit',
-      hour12: false
-    }).formatToParts(d);
-    const getPart = (type) => pkParts.find((p) => p.type === type)?.value || '';
-    const hKey = `${toPKDateISO(d)}-${getPart('hour')}`;
-    const label = `${getPart('hour')}:00`;
-    if (!byHour[hKey]) {
-      byHour[hKey] = {
-        key: hKey,
-        label,
-        dateLabel: `${getPart('month')} ${getPart('day')} · ${label}`,
-        income: 0,
-        expense: 0
-      };
-    }
-    const val = Number(o.total_price || 0);
-    if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
-      byHour[hKey].income += val;
-      byHour[hKey].expense += Math.round(val * 0.45);
-    }
-  });
-
-  const hourEntries = Object.values(byHour).sort((a, b) => a.key.localeCompare(b.key));
-  if (hourEntries.length >= 2) {
-    return hourEntries.slice(-14);
-  }
-
-  return FALLBACK_ANALYTICS_YEAR;
-}, [orders]);
-
-// Actions
-const handleAddProduct = (prod) => {
-  setAddedProducts((prev) => [prod, ...prev]);
-  showToast('success', `Product "${prod.name}" added to catalog.`);
-};
-
-const handleToggleProductSelect = (id) => {
-  setAddedProducts((prev) =>
-    prev.map((p) => (p.id === id ? { ...p, selected: !p.selected } : p))
-  );
-  setLiveProducts((prev) =>
-    prev.map((p) => (p.id === id ? { ...p, selected: !p.selected } : p))
-  );
-};
-
-const handleUpdateOrderStatus = async (orderId, patch) => {
-  // Apply immediately in local overrides + optimistic state
-  setOrderOverrides((prev) => ({
-    ...prev,
-    [orderId]: { ...(prev[orderId] || {}), ...patch }
-  }));
-
-  const targetOrder = orders.find((o) => o.id === orderId);
-
-  // 1. If user configured a custom Update Webhook / Edge Function URL, call it
-  if (apiConfig.updateApiUrl) {
-    try {
-      const resp = await fetch(apiConfig.updateApiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          id: orderId,
-          order_number: targetOrder?.order_number,
-          ...patch
-        })
+  // Analytics Curve Data from Live Orders (Daily or Hourly buckets in PKT)
+  const analyticsData = useMemo(() => {
+    const byDay = {};
+    orders.forEach((o) => {
+      if (!o.created_at) return;
+      const d = new Date(o.created_at);
+      if (Number.isNaN(d.getTime())) return;
+      const isoDay = toPKDateISO(d);
+      const label = d.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        timeZone: 'Asia/Karachi'
       });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      showToast('success', `Order #${targetOrder?.order_number || orderId} updated via Update API.`);
-      return;
-    } catch (err) {
-      showToast('error', `Update API error: ${err?.message || 'Request failed'}`);
-      return;
-    }
-  }
+      if (!byDay[isoDay]) {
+        byDay[isoDay] = { key: isoDay, label, dateLabel: label, income: 0, expense: 0 };
+      }
+      const val = Number(o.total_price || 0);
+      if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
+        byDay[isoDay].income += val;
+        byDay[isoDay].expense += Math.round(val * 0.45);
+      }
+    });
 
-  // 2. Otherwise try Supabase direct table update; gracefully keep local persistence if anon is read-only
-  try {
-    const client = getSupabaseClient();
-    const ordersTable = apiConfig.ordersTable || 'shopify_orders';
-    const { error } = await client.from(ordersTable).update(patch).eq('id', orderId);
-    if (error) {
+    const dayEntries = Object.values(byDay).sort((a, b) => a.key.localeCompare(b.key));
+    if (dayEntries.length >= 3) {
+      return dayEntries.slice(-14);
+    }
+
+    const byHour = {};
+    orders.forEach((o) => {
+      if (!o.created_at) return;
+      const d = new Date(o.created_at);
+      if (Number.isNaN(d.getTime())) return;
+      const pkParts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Karachi',
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        hour12: false
+      }).formatToParts(d);
+      const getPart = (type) => pkParts.find((p) => p.type === type)?.value || '';
+      const hKey = `${toPKDateISO(d)}-${getPart('hour')}`;
+      const label = `${getPart('hour')}:00`;
+      if (!byHour[hKey]) {
+        byHour[hKey] = {
+          key: hKey,
+          label,
+          dateLabel: `${getPart('month')} ${getPart('day')} · ${label}`,
+          income: 0,
+          expense: 0
+        };
+      }
+      const val = Number(o.total_price || 0);
+      if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
+        byHour[hKey].income += val;
+        byHour[hKey].expense += Math.round(val * 0.45);
+      }
+    });
+
+    const hourEntries = Object.values(byHour).sort((a, b) => a.key.localeCompare(b.key));
+    if (hourEntries.length >= 2) {
+      return hourEntries.slice(-14);
+    }
+
+    return FALLBACK_ANALYTICS_YEAR;
+  }, [orders]);
+
+  // Actions
+  const handleAddProduct = (prod) => {
+    setAddedProducts((prev) => [prod, ...prev]);
+    showToast('success', `Product "${prod.name}" added to catalog.`);
+  };
+
+  const handleToggleProductSelect = (id) => {
+    setAddedProducts((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, selected: !p.selected } : p))
+    );
+    setLiveProducts((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, selected: !p.selected } : p))
+    );
+  };
+
+  const handleUpdateOrderStatus = async (orderId, patch) => {
+    // Apply immediately in local overrides + optimistic state
+    setOrderOverrides((prev) => ({
+      ...prev,
+      [orderId]: { ...(prev[orderId] || {}), ...patch }
+    }));
+
+    const targetOrder = orders.find((o) => o.id === orderId);
+
+    // 1. If user configured a custom Update Webhook / Edge Function URL, call it
+    if (apiConfig.updateApiUrl) {
+      try {
+        const resp = await fetch(apiConfig.updateApiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: orderId,
+            order_number: targetOrder?.order_number,
+            ...patch
+          })
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        showToast('success', `Order #${targetOrder?.order_number || orderId} updated via Update API.`);
+        return;
+      } catch (err) {
+        showToast('error', `Update API error: ${err?.message || 'Request failed'}`);
+        return;
+      }
+    }
+
+    // 2. Otherwise try Supabase direct table update; gracefully keep local persistence if anon is read-only
+    try {
+      const client = getSupabaseClient();
+      const ordersTable = apiConfig.ordersTable || 'shopify_orders';
+      const { error } = await client.from(ordersTable).update(patch).eq('id', orderId);
+      if (error) {
         if (error.code === '42501') {
           showToast(
             'success',
@@ -575,328 +575,328 @@ const handleUpdateOrderStatus = async (orderId, patch) => {
   const handleExportOrders = (list = orders) => {
     const canFin = hasPermission(currentUser, 'view_financials');
     const headers = canFin
-      ?['Order #', 'Date (PKT)', 'Customer', 'Phone', 'City', 'Products', 'Total (PKR)', 'Payment', 'Delivery']
+      ? ['Order #', 'Date (PKT)', 'Customer', 'Phone', 'City', 'Products', 'Total (PKR)', 'Payment', 'Delivery']
       : ['Order #', 'Date (PKT)', 'Customer', 'Phone', 'City', 'Products', 'Delivery'];
-const rows = list.map((o) => {
-  const fin = getOrderFinancials(o);
-  const base = [
-    o.order_number,
-    o.created_at ? toPKDateISO(o.created_at) : '',
-    `"${(o.customer_name || '').replace(/"/g, '""')}"`,
-    `"${o.customer_phone || ''}"`,
-    `"${o.customer_city || ''}"`,
-    `"${(o.products_summary || '').replace(/"/g, '""')}"`
-  ];
-  if (canFin) {
-    return [...base, fin.total, o.financial_status, o.fulfillment_status || 'unfulfilled'];
-  }
-  return [...base, o.fulfillment_status || 'unfulfilled'];
-});
-downloadCSV(`edenrobe-orders-${toPKDateISO(new Date())}.csv`, headers, rows);
+    const rows = list.map((o) => {
+      const fin = getOrderFinancials(o);
+      const base = [
+        o.order_number,
+        o.created_at ? toPKDateISO(o.created_at) : '',
+        `"${(o.customer_name || '').replace(/"/g, '""')}"`,
+        `"${o.customer_phone || ''}"`,
+        `"${o.customer_city || ''}"`,
+        `"${(o.products_summary || '').replace(/"/g, '""')}"`
+      ];
+      if (canFin) {
+        return [...base, fin.total, o.financial_status, o.fulfillment_status || 'unfulfilled'];
+      }
+      return [...base, o.fulfillment_status || 'unfulfilled'];
+    });
+    downloadCSV(`edenrobe-orders-${toPKDateISO(new Date())}.csv`, headers, rows);
   };
 
-const handleExportFinancials = (txList) => {
-  const headers = ['Transaction ID', 'Order #', 'Date (PKT)', 'Customer', 'Channel', 'Gross (PKR)', 'Fee', 'Net Payout', 'Status'];
-  const rows = txList.map((tx) => [
-    tx.id,
-    tx.orderNumber,
-    tx.date ? toPKDateISO(tx.date) : '',
-    `"${(tx.customer || '').replace(/"/g, '""')}"`,
-    `"${tx.channel}"`,
-    tx.gross,
-    tx.fee,
-    tx.net,
-    tx.status
-  ]);
-  downloadCSV(`edenrobe-financials-${toPKDateISO(new Date())}.csv`, headers, rows);
-};
+  const handleExportFinancials = (txList) => {
+    const headers = ['Transaction ID', 'Order #', 'Date (PKT)', 'Customer', 'Channel', 'Gross (PKR)', 'Fee', 'Net Payout', 'Status'];
+    const rows = txList.map((tx) => [
+      tx.id,
+      tx.orderNumber,
+      tx.date ? toPKDateISO(tx.date) : '',
+      `"${(tx.customer || '').replace(/"/g, '""')}"`,
+      `"${tx.channel}"`,
+      tx.gross,
+      tx.fee,
+      tx.net,
+      tx.status
+    ]);
+    downloadCSV(`edenrobe-financials-${toPKDateISO(new Date())}.csv`, headers, rows);
+  };
 
-const handleTopBarExport = () => {
-  if (
-    activeTab === 'transactions' ||
-    (hasPermission(currentUser, 'view_financials') && !hasPermission(currentUser, 'view_orders'))
-  ) {
-    const txRows = orders.map((o) => {
-      const fin = getOrderFinancials(o);
-      return {
-        id: `TX-${o.order_number || o.id}`,
-        orderNumber: o.order_number,
-        date: o.created_at,
-        customer: o.customer_name,
-        channel: o.financial_status === 'paid' ? 'Card / Online' : 'COD',
-        gross: fin.total,
-        fee: o.financial_status === 'paid' ? Number((fin.total * 0.025).toFixed(2)) : 0,
-        net: o.financial_status === 'cancelled' ? 0 : fin.total,
-        status: o.financial_status
-      };
-    });
-    handleExportFinancials(txRows);
-  } else {
-    handleExportOrders(orders);
-  }
-};
-
-const notifications = useMemo(() => {
-  const roleLabel = ROLE_PRESETS[currentUser?.role]?.label || 'Custom Role';
-  return [
-    {
-      title: `Active Role: ${roleLabel}`,
-      detail: `Signed in as ${currentUser?.name}. Navigation & widgets are scoped to your permissions.`
-    },
-    {
-      title: isLiveSynced ? 'Supabase Live Sync Active' : 'Connecting to Supabase...',
-        detail: `${Number(storeTotalOrders || orders.length).toLocaleString()} total orders in Supabase (${orders.length} loaded).`
-    },
-    {
-      title: 'Drag & Drop Enabled',
-      detail: 'Drop a logo onto the sidebar header or click Customize Widget on the dashboard.'
+  const handleTopBarExport = () => {
+    if (
+      activeTab === 'transactions' ||
+      (hasPermission(currentUser, 'view_financials') && !hasPermission(currentUser, 'view_orders'))
+    ) {
+      const txRows = orders.map((o) => {
+        const fin = getOrderFinancials(o);
+        return {
+          id: `TX-${o.order_number || o.id}`,
+          orderNumber: o.order_number,
+          date: o.created_at,
+          customer: o.customer_name,
+          channel: o.financial_status === 'paid' ? 'Card / Online' : 'COD',
+          gross: fin.total,
+          fee: o.financial_status === 'paid' ? Number((fin.total * 0.025).toFixed(2)) : 0,
+          net: o.financial_status === 'cancelled' ? 0 : fin.total,
+          status: o.financial_status
+        };
+      });
+      handleExportFinancials(txRows);
+    } else {
+      handleExportOrders(orders);
     }
-  ];
+  };
+
+  const notifications = useMemo(() => {
+    const roleLabel = ROLE_PRESETS[currentUser?.role]?.label || 'Custom Role';
+    return [
+      {
+        title: `Active Role: ${roleLabel}`,
+        detail: `Signed in as ${currentUser?.name}. Navigation & widgets are scoped to your permissions.`
+      },
+      {
+        title: isLiveSynced ? 'Supabase Live Sync Active' : 'Connecting to Supabase...',
+        detail: `${Number(storeTotalOrders || orders.length).toLocaleString()} total orders in Supabase (${orders.length} loaded).`
+      },
+      {
+        title: 'Drag & Drop Enabled',
+        detail: 'Drop a logo onto the sidebar header or click Customize Widget on the dashboard.'
+      }
+    ];
   }, [currentUser, isLiveSynced, storeTotalOrders, orders.length]);
 
-const renderContent = () => {
-  if (initialLoading) {
-    return <ViewSkeleton />;
-  }
-
-  if (!canAccessNav(currentUser, activeTab)) {
-    return (
-      <div className="surface-card" style={{ textAlign: 'center', padding: '48px 24px' }}>
-        <Lock size={30} color="#64748B" style={{ marginBottom: 10 }} />
-        <h1 style={{ margin: '0 0 6px', fontSize: 18 }}>Access Restricted</h1>
-        <p style={{ color: 'var(--text-muted)', margin: '0 0 18px', fontSize: 13 }}>
-          Your current role does not include permission for this module.
-        </p>
-        <button
-          type="button"
-          className="btn-emerald"
-          onClick={() => setActiveTab('dashboard')}
-        >
-          <ArrowLeft size={14} /> Return to Overview
-        </button>
-      </div>
-    );
-  }
-
-  const view = (() => {
-    switch (activeTab) {
-      case 'dashboard':
-        return (
-          <DashboardOverview
-            currentUser={currentUser}
-            currency={currency}
-            summary={summary}
-            todaySummary={todaySummary}
-            yesterdaySummary={yesterdaySummary}
-            orders={orders}
-            products={products}
-            analyticsData={analyticsData}
-            layout={layout}
-            onUpdateLayout={setLayout}
-            onResetLayout={() => setLayout(DEFAULT_LAYOUT)}
-            onNavigate={setActiveTab}
-            onAddProduct={handleAddProduct}
-            onToggleProductSelect={handleToggleProductSelect}
-            globalSearch={globalSearch}
-          />
-        );
-      case 'orders':
-        return (
-          <OrdersView
-            orders={orders}
-            storeTotalOrders={storeTotalOrders}
-            filteredTotalOrders={filteredTotalOrders}
-            currentUser={currentUser}
-            currency={currency}
-            globalSearch={globalSearch}
-            datePreset={datePreset}
-            startDate={startDate}
-            endDate={endDate}
-            onApplyDatePreset={applyDatePreset}
-            onSetStartDate={(v) => {
-              setStartDate(v);
-              setDatePreset('custom');
-            }}
-            onSetEndDate={(v) => {
-              setEndDate(v);
-              setDatePreset('custom');
-            }}
-            onLoadMoreOrders={() => setMaxOrders((m) => m + 1000)}
-            loadingOrders={loading}
-            onUpdateOrderStatus={handleUpdateOrderStatus}
-            onExportOrders={handleExportOrders}
-          />
-        );
-      case 'transactions':
-        return (
-          <FinanceView
-            summary={summary}
-            orders={orders}
-            analyticsData={analyticsData}
-            currency={currency}
-            globalSearch={globalSearch}
-            onExportFinancials={handleExportFinancials}
-          />
-        );
-      case 'customers':
-        return (
-          <CustomersView
-            customers={customers}
-            currentUser={currentUser}
-            currency={currency}
-            globalSearch={globalSearch}
-          />
-        );
-      case 'products':
-        return (
-          <ProductsView
-            products={products}
-            currentUser={currentUser}
-            currency={currency}
-            globalSearch={globalSearch}
-            onAddProduct={handleAddProduct}
-            onToggleProductSelect={handleToggleProductSelect}
-          />
-        );
-      case 'users':
-        return (
-          <UsersRolesView
-            users={users}
-            currentUser={currentUser}
-            onCreateUser={handleCreateUser}
-            onUpdateUser={handleUpdateUser}
-            onDeleteUser={handleDeleteUser}
-            onSwitchUser={handleSwitchUser}
-          />
-        );
-      case 'goals':
-        return <GoalsTargetView summary={summary} currency={currency} />;
-      case 'performance':
-        return (
-          <SalesPerformanceView
-            analyticsData={analyticsData}
-            orders={orders}
-            currency={currency}
-          />
-        );
-      case 'marketing':
-        return <MarketingView currency={currency} />;
-      case 'settings':
-        return (
-          <SettingsView
-            brand={brand}
-            onUpdateBrand={setBrand}
-            currency={currency}
-            onChangeCurrency={setCurrency}
-            onResetLayout={() => setLayout(DEFAULT_LAYOUT)}
-            currentUser={currentUser}
-            apiConfig={apiConfig}
-            onUpdateApiConfig={(nextCfg) => {
-              setApiConfig(nextCfg);
-              showToast('success', 'Supabase API configuration saved. Syncing...');
-            }}
-            onRefresh={() => fetchDashboardData(false)}
-          />
-        );
-      case 'help':
-        return <HelpCenterView />;
-      default:
-        return null;
+  const renderContent = () => {
+    if (initialLoading) {
+      return <ViewSkeleton />;
     }
-  })();
 
-  return <Suspense fallback={<ViewSkeleton />}>{view}</Suspense>;
-};
+    if (!canAccessNav(currentUser, activeTab)) {
+      return (
+        <div className="surface-card" style={{ textAlign: 'center', padding: '48px 24px' }}>
+          <Lock size={30} color="#64748B" style={{ marginBottom: 10 }} />
+          <h1 style={{ margin: '0 0 6px', fontSize: 18 }}>Access Restricted</h1>
+          <p style={{ color: 'var(--text-muted)', margin: '0 0 18px', fontSize: 13 }}>
+            Your current role does not include permission for this module.
+          </p>
+          <button
+            type="button"
+            className="btn-emerald"
+            onClick={() => setActiveTab('dashboard')}
+          >
+            <ArrowLeft size={14} /> Return to Overview
+          </button>
+        </div>
+      );
+    }
 
-return (
-  <div className="app-shell">
-    <Sidebar
-      activeTab={activeTab}
-      onSelectTab={setActiveTab}
-      currentUser={currentUser}
-      allUsers={users}
-      onSwitchUser={handleSwitchUser}
-      onOpenAuthDialog={() => setAuthDialogOpen(true)}
-      brand={brand}
-      onUpdateBrand={setBrand}
-      collapsed={sidebarCollapsed}
-      onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
-      mobileOpen={mobileMenuOpen}
-      onCloseMobile={() => setMobileMenuOpen(false)}
-      ordersCount={Number(storeTotalOrders || orders.length)}
-    />
+    const view = (() => {
+      switch (activeTab) {
+        case 'dashboard':
+          return (
+            <DashboardOverview
+              currentUser={currentUser}
+              currency={currency}
+              summary={summary}
+              todaySummary={todaySummary}
+              yesterdaySummary={yesterdaySummary}
+              orders={orders}
+              products={products}
+              analyticsData={analyticsData}
+              layout={layout}
+              onUpdateLayout={setLayout}
+              onResetLayout={() => setLayout(DEFAULT_LAYOUT)}
+              onNavigate={setActiveTab}
+              onAddProduct={handleAddProduct}
+              onToggleProductSelect={handleToggleProductSelect}
+              globalSearch={globalSearch}
+            />
+          );
+        case 'orders':
+          return (
+            <OrdersView
+              orders={orders}
+              storeTotalOrders={storeTotalOrders}
+              filteredTotalOrders={filteredTotalOrders}
+              currentUser={currentUser}
+              currency={currency}
+              globalSearch={globalSearch}
+              datePreset={datePreset}
+              startDate={startDate}
+              endDate={endDate}
+              onApplyDatePreset={applyDatePreset}
+              onSetStartDate={(v) => {
+                setStartDate(v);
+                setDatePreset('custom');
+              }}
+              onSetEndDate={(v) => {
+                setEndDate(v);
+                setDatePreset('custom');
+              }}
+              onLoadMoreOrders={() => setMaxOrders((m) => m + 1000)}
+              loadingOrders={loading}
+              onUpdateOrderStatus={handleUpdateOrderStatus}
+              onExportOrders={handleExportOrders}
+            />
+          );
+        case 'transactions':
+          return (
+            <FinanceView
+              summary={summary}
+              orders={orders}
+              analyticsData={analyticsData}
+              currency={currency}
+              globalSearch={globalSearch}
+              onExportFinancials={handleExportFinancials}
+            />
+          );
+        case 'customers':
+          return (
+            <CustomersView
+              customers={customers}
+              currentUser={currentUser}
+              currency={currency}
+              globalSearch={globalSearch}
+            />
+          );
+        case 'products':
+          return (
+            <ProductsView
+              products={products}
+              currentUser={currentUser}
+              currency={currency}
+              globalSearch={globalSearch}
+              onAddProduct={handleAddProduct}
+              onToggleProductSelect={handleToggleProductSelect}
+            />
+          );
+        case 'users':
+          return (
+            <UsersRolesView
+              users={users}
+              currentUser={currentUser}
+              onCreateUser={handleCreateUser}
+              onUpdateUser={handleUpdateUser}
+              onDeleteUser={handleDeleteUser}
+              onSwitchUser={handleSwitchUser}
+            />
+          );
+        case 'goals':
+          return <GoalsTargetView summary={summary} currency={currency} />;
+        case 'performance':
+          return (
+            <SalesPerformanceView
+              analyticsData={analyticsData}
+              orders={orders}
+              currency={currency}
+            />
+          );
+        case 'marketing':
+          return <MarketingView currency={currency} />;
+        case 'settings':
+          return (
+            <SettingsView
+              brand={brand}
+              onUpdateBrand={setBrand}
+              currency={currency}
+              onChangeCurrency={setCurrency}
+              onResetLayout={() => setLayout(DEFAULT_LAYOUT)}
+              currentUser={currentUser}
+              apiConfig={apiConfig}
+              onUpdateApiConfig={(nextCfg) => {
+                setApiConfig(nextCfg);
+                showToast('success', 'Supabase API configuration saved. Syncing...');
+              }}
+              onRefresh={() => fetchDashboardData(false)}
+            />
+          );
+        case 'help':
+          return <HelpCenterView />;
+        default:
+          return null;
+      }
+    })();
 
-    <div className="main-area">
-      <TopBar
+    return <Suspense fallback={<ViewSkeleton />}>{view}</Suspense>;
+  };
+
+  return (
+    <div className="app-shell">
+      <Sidebar
         activeTab={activeTab}
-        globalSearch={globalSearch}
-        onGlobalSearchChange={setGlobalSearch}
-        onExportCSV={handleTopBarExport}
+        onSelectTab={setActiveTab}
         currentUser={currentUser}
-        onToggleMobileMenu={() => setMobileMenuOpen((o) => !o)}
-        onRefresh={() => fetchDashboardData(false)}
-        loading={loading}
-        isLiveSynced={isLiveSynced}
-        notifications={notifications}
+        allUsers={users}
+        onSwitchUser={handleSwitchUser}
+        onOpenAuthDialog={() => setAuthDialogOpen(true)}
+        brand={brand}
+        onUpdateBrand={setBrand}
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
+        mobileOpen={mobileMenuOpen}
+        onCloseMobile={() => setMobileMenuOpen(false)}
+        ordersCount={Number(storeTotalOrders || orders.length)}
       />
 
-      <main className="content-wrap">
-        {syncError && (
-          <div
-            style={{
-              background: '#FEF2F2',
-              border: '1px solid #FECACA',
-              color: '#B91C1C',
-              padding: '10px 14px',
-              borderRadius: 10,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 12.5,
-              fontWeight: 600
-            }}
-          >
-            <AlertCircle size={15} />
-            <span>Supabase Sync Notice: {syncError}</span>
-          </div>
-        )}
+      <div className="main-area">
+        <TopBar
+          activeTab={activeTab}
+          globalSearch={globalSearch}
+          onGlobalSearchChange={setGlobalSearch}
+          onExportCSV={handleTopBarExport}
+          currentUser={currentUser}
+          onToggleMobileMenu={() => setMobileMenuOpen((o) => !o)}
+          onRefresh={() => fetchDashboardData(false)}
+          loading={loading}
+          isLiveSynced={isLiveSynced}
+          notifications={notifications}
+        />
 
-        {toast && (
-          <div
-            role="status"
-            style={{
-              position: 'fixed',
-              bottom: 20,
-              right: 20,
-              zIndex: 60,
-              background: toast.type === 'error' ? '#FEF2F2' : '#ECFDF5',
-              border: `1px solid ${toast.type === 'error' ? '#FECACA' : '#A7F3D0'}`,
-              color: toast.type === 'error' ? '#B91C1C' : '#065F46',
-              padding: '10px 15px',
-              borderRadius: 12,
-              boxShadow: 'var(--shadow-elevated)',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              fontSize: 12.5,
-              fontWeight: 600
-            }}
-          >
-            {toast.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
-            <span>{toast.message}</span>
-          </div>
-        )}
+        <main className="content-wrap">
+          {syncError && (
+            <div
+              style={{
+                background: '#FEF2F2',
+                border: '1px solid #FECACA',
+                color: '#B91C1C',
+                padding: '10px 14px',
+                borderRadius: 10,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12.5,
+                fontWeight: 600
+              }}
+            >
+              <AlertCircle size={15} />
+              <span>Supabase Sync Notice: {syncError}</span>
+            </div>
+          )}
 
-        {renderContent()}
-      </main>
+          {toast && (
+            <div
+              role="status"
+              style={{
+                position: 'fixed',
+                bottom: 20,
+                right: 20,
+                zIndex: 60,
+                background: toast.type === 'error' ? '#FEF2F2' : '#ECFDF5',
+                border: `1px solid ${toast.type === 'error' ? '#FECACA' : '#A7F3D0'}`,
+                color: toast.type === 'error' ? '#B91C1C' : '#065F46',
+                padding: '10px 15px',
+                borderRadius: 12,
+                boxShadow: 'var(--shadow-elevated)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                fontSize: 12.5,
+                fontWeight: 600
+              }}
+            >
+              {toast.type === 'error' ? <AlertCircle size={15} /> : <CheckCircle2 size={15} />}
+              <span>{toast.message}</span>
+            </div>
+          )}
+
+          {renderContent()}
+        </main>
+      </div>
+
+      <AuthDialog
+        open={authDialogOpen}
+        onClose={() => setAuthDialogOpen(false)}
+        users={users}
+        onLoginSuccess={handleSwitchUser}
+      />
     </div>
-
-    <AuthDialog
-      open={authDialogOpen}
-      onClose={() => setAuthDialogOpen(false)}
-      users={users}
-      onLoginSuccess={handleSwitchUser}
-    />
-  </div>
-);
+  );
 }
