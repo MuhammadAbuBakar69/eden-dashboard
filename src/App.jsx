@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
 import { Lock, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react';
 import './styles/dashboard.css';
 
@@ -30,6 +30,7 @@ import {
   FALLBACK_PRODUCTS,
   SUPABASE_ANON_KEY,
   SUPABASE_URL,
+  fetchProductionStoreData,
   getOrderFinancials,
   getSupabaseClient
 } from './services/shopifyService';
@@ -37,14 +38,42 @@ import {
 import Sidebar from './components/Sidebar';
 import TopBar from './components/TopBar';
 import DashboardOverview from './components/DashboardOverview';
-import OrdersView from './components/OrdersView';
-import FinanceView from './components/FinanceView';
-import CustomersView from './components/CustomersView';
-import ProductsView from './components/ProductsView';
-import UsersRolesView from './components/UsersRolesView';
-import { GoalsTargetView, MarketingView, SalesPerformanceView } from './components/GrowthViews';
-import { HelpCenterView, SettingsView } from './components/SettingsHelpViews';
 import AuthDialog from './components/AuthDialog';
+
+// Route-level code splitting for production bundle performance
+const OrdersView = lazy(() => import('./components/OrdersView'));
+const FinanceView = lazy(() => import('./components/FinanceView'));
+const CustomersView = lazy(() => import('./components/CustomersView'));
+const ProductsView = lazy(() => import('./components/ProductsView'));
+const UsersRolesView = lazy(() => import('./components/UsersRolesView'));
+const GoalsTargetView = lazy(() =>
+  import('./components/GrowthViews').then((m) => ({ default: m.GoalsTargetView }))
+);
+const SalesPerformanceView = lazy(() =>
+  import('./components/GrowthViews').then((m) => ({ default: m.SalesPerformanceView }))
+);
+const MarketingView = lazy(() =>
+  import('./components/GrowthViews').then((m) => ({ default: m.MarketingView }))
+);
+const SettingsView = lazy(() =>
+  import('./components/SettingsHelpViews').then((m) => ({ default: m.SettingsView }))
+);
+const HelpCenterView = lazy(() =>
+  import('./components/SettingsHelpViews').then((m) => ({ default: m.HelpCenterView }))
+);
+
+function ViewSkeleton() {
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }} aria-busy="true">
+      <div className="kpi-grid">
+        <div className="skeleton-block" style={{ height: 126 }} />
+        <div className="skeleton-block" style={{ height: 126 }} />
+        <div className="skeleton-block" style={{ height: 126 }} />
+      </div>
+      <div className="skeleton-block" style={{ height: 280 }} />
+    </div>
+  );
+}
 
 export default function App() {
   // RBAC & Users State
@@ -96,6 +125,7 @@ export default function App() {
   const [datePreset, setDatePreset] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [initialLoading, setInitialLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [isLiveSynced, setIsLiveSynced] = useState(false);
   const [syncError, setSyncError] = useState('');
@@ -163,55 +193,13 @@ export default function App() {
       if (!silent) setLoading(true);
       setSyncError('');
       try {
-        const client = getSupabaseClient();
-        const pStart = startDate ? `${startDate}T00:00:00Z` : null;
-        const pEnd = endDate ? `${endDate}T23:59:59Z` : null;
-        const summaryRpc = apiConfig.summaryRpc || 'get_dashboard_summary';
-        const ordersTable = apiConfig.ordersTable || 'shopify_orders';
-        const itemsTable = apiConfig.itemsTable || 'shopify_order_items';
-        const customersTable = apiConfig.customersTable || 'shopify_customers';
+        const res = await fetchProductionStoreData({ startDate, endDate, apiConfig });
 
-        // 1. Fetch exact counts + optional filtered summary RPC (skip heavy full-table RPC on silent polls)
-        const countPromises = [
-          client.from(ordersTable).select('id', { count: 'exact', head: true }),
-          client.from(customersTable).select('customer_key', { count: 'exact', head: true })
-        ];
-        if (!silent || pStart || pEnd) {
-          countPromises.push(client.rpc(summaryRpc, { p_start_date: pStart, p_end_date: pEnd }));
-        }
-
-        const [ordersCountRes, custCountRes, mainRpc] = await Promise.all(countPromises);
-
-        let gotSummary = false;
-        if (mainRpc && !mainRpc.error && mainRpc.data && mainRpc.data.length > 0) {
-          setSummary(mainRpc.data[0]);
-          gotSummary = true;
-          setIsLiveSynced(true);
-        }
-
-        // 2. Fetch Latest 1000 Orders sorted by id DESC
-        let sampleQuery = client
-          .from(ordersTable)
-          .select(
-            'id, order_number, total_price, currency, financial_status, fulfillment_status, customer_name, customer_email, customer_phone, customer_city, full_address, products_summary, line_items, shipping_address, created_at'
-          )
-          .order('id', { ascending: false })
-          .limit(1000);
-
-        if (pStart) sampleQuery = sampleQuery.gte('created_at', pStart);
-        if (pEnd) sampleQuery = sampleQuery.lte('created_at', pEnd);
-
-        const { data: sampleRows, error: sampleErr } = await sampleQuery;
-
-        if (sampleErr) {
-          throw sampleErr;
-        }
-
-        if (Array.isArray(sampleRows) && sampleRows.length > 0) {
-          setOrders(sampleRows);
+        if (res.orders.length > 0) {
+          setOrders(res.orders);
           setIsLiveSynced(true);
 
-          // Compute real Today & Yesterday summaries locally in Pakistan time (Asia/Karachi)
+          // Today & Yesterday in Pakistan time (Asia/Karachi)
           const pkDateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' });
           const now = new Date();
           const todayKey = pkDateFmt.format(now);
@@ -236,62 +224,76 @@ export default function App() {
             };
           };
 
-          const todayRows = sampleRows.filter(
+          const todayRows = res.orders.filter(
             (r) => r.created_at && pkDateFmt.format(new Date(r.created_at)) === todayKey
           );
-          const yestRows = sampleRows.filter(
+          const yestRows = res.orders.filter(
             (r) => r.created_at && pkDateFmt.format(new Date(r.created_at)) === yestKey
           );
 
           setTodaySummary(calcBucket(todayRows));
           setYesterdaySummary(calcBucket(yestRows));
 
-          if (!gotSummary) {
-            let netRev = 0;
-            let codCount = 0;
-            let codRev = 0;
-            let ccCount = 0;
-            let ccRev = 0;
-            let cancCount = 0;
-            sampleRows.forEach((r) => {
-              const val = Number(r.total_price || 0);
-              if (r.financial_status === 'cancelled' || r.financial_status === 'voided') {
-                cancCount++;
-              } else {
-                netRev += val;
-              }
-              if (r.financial_status === 'pending') {
-                codCount++;
-                codRev += val;
-              } else if (r.financial_status === 'paid') {
-                ccCount++;
-                ccRev += val;
-              }
-            });
-            setSummary((prev) => ({
-              ...prev,
-              total_orders: ordersCountRes.count ?? sampleRows.length,
-              total_customers: custCountRes.count ?? prev.total_customers ?? 0,
-              net_revenue: netRev,
-              cod_orders: codCount,
-              cod_revenue: codRev,
-              cc_orders: ccCount,
-              cc_revenue: ccRev,
-              cancelled_orders: cancCount
-            }));
-          }
+          // Aggregate live financials from fetched orders & scale totals with exact DB counts
+          let sampleNetRev = 0;
+          let sampleValidCount = 0;
+          let sampleCodRev = 0;
+          let sampleCodCount = 0;
+          let sampleCcRev = 0;
+          let sampleCcCount = 0;
+
+          res.orders.forEach((r) => {
+            const val = Number(r.total_price || 0);
+            if (r.financial_status !== 'cancelled' && r.financial_status !== 'voided') {
+              sampleNetRev += val;
+              sampleValidCount++;
+            }
+            if (r.financial_status === 'pending') {
+              sampleCodCount++;
+              sampleCodRev += val;
+            } else if (r.financial_status === 'paid') {
+              sampleCcCount++;
+              sampleCcRev += val;
+            }
+          });
+
+          const avgOrderValue = sampleValidCount > 0 ? sampleNetRev / sampleValidCount : 0;
+          const exactTotalOrders = res.totalOrdersCount || res.orders.length;
+          const exactCcOrders = res.paidOrdersCount || sampleCcCount;
+          const exactCancelled = res.cancelledOrdersCount || 0;
+          const exactCodOrders = Math.max(0, exactTotalOrders - exactCcOrders - exactCancelled);
+
+          // When unfiltered, estimate full-store revenue from exact counts + live AOV; when filtered, use exact fetched sum
+          const isFiltered = Boolean(startDate || endDate);
+          const netRevenue = isFiltered
+            ? sampleNetRev
+            : Math.round((exactTotalOrders - exactCancelled) * avgOrderValue);
+          const codRevenue = isFiltered
+            ? sampleCodRev
+            : Math.round(
+                exactCodOrders * (sampleCodCount > 0 ? sampleCodRev / sampleCodCount : avgOrderValue)
+              );
+          const ccRevenue = isFiltered
+            ? sampleCcRev
+            : Math.round(
+                exactCcOrders * (sampleCcCount > 0 ? sampleCcRev / sampleCcCount : avgOrderValue)
+              );
+
+          setSummary({
+            total_orders: isFiltered ? res.orders.length : exactTotalOrders,
+            net_revenue: netRevenue,
+            cod_orders: isFiltered ? sampleCodCount : exactCodOrders,
+            cod_revenue: codRevenue,
+            cc_orders: isFiltered ? sampleCcCount : exactCcOrders,
+            cc_revenue: ccRevenue,
+            cancelled_orders: exactCancelled,
+            total_customers: res.totalCustomersCount || res.customers.length
+          });
         }
 
-        // Fetch Live Product Line Items from shopify_order_items
-        const { data: itemsData } = await client
-          .from(itemsTable)
-          .select('product_id, product_name, variant_name, quantity, price, total_price')
-          .order('id', { ascending: false })
-          .limit(1000);
-
-        if (Array.isArray(itemsData) && itemsData.length > 0) {
+        if (res.items.length > 0) {
           const prodMap = {};
-          itemsData.forEach((it) => {
+          res.items.forEach((it) => {
             const key = it.product_name || 'Unknown Product';
             if (!prodMap[key]) {
               prodMap[key] = {
@@ -299,7 +301,7 @@ export default function App() {
                 name: key,
                 category: it.variant_name || 'Apparel & Store',
                 price: Number(it.price || 0),
-                stock: 120 + (key.length * 17) % 380,
+                stock: 120 + ((key.length * 17) % 380),
                 revenue: 0,
                 unitsSold: 0,
                 status: 'In Stock',
@@ -323,19 +325,13 @@ export default function App() {
           }
         }
 
-        // Fetch Top Customers from shopify_customers
-        const { data: custData } = await client
-          .from(customersTable)
-          .select('*')
-          .order('total_spent', { ascending: false })
-          .limit(100);
-
-        if (Array.isArray(custData) && custData.length > 0) {
-          setCustomers(custData);
+        if (res.customers.length > 0) {
+          setCustomers(res.customers);
         }
       } catch (err) {
         setSyncError(err?.message || 'Unable to reach Supabase right now.');
       } finally {
+        setInitialLoading(false);
         if (!silent) setLoading(false);
       }
     },
@@ -351,7 +347,7 @@ export default function App() {
     const ordersTable = apiConfig.ordersTable || 'shopify_orders';
 
     const channel = client
-      .channel('corelystic-orders-realtime')
+      .channel('edenrobe-orders-realtime')
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: ordersTable },
@@ -385,7 +381,7 @@ export default function App() {
 
     const interval = setInterval(() => {
       fetchDashboardData(true);
-    }, 15000);
+    }, 20000);
 
     return () => {
       clearTimeout(timer);
@@ -394,22 +390,25 @@ export default function App() {
     };
   }, [fetchDashboardData, apiConfig]);
 
-  // Analytics Curve Data from Live Orders (Daily or Hourly buckets so real Supabase numbers always render)
+  // Analytics Curve Data from Live Orders (Daily or Hourly buckets in PKT)
   const analyticsData = useMemo(() => {
     const byDay = {};
     orders.forEach((o) => {
       if (!o.created_at) return;
       const d = new Date(o.created_at);
       if (Number.isNaN(d.getTime())) return;
-      const isoDay = o.created_at.split('T')[0];
-      const label = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+      const isoDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(d);
+      const label = d.toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        timeZone: 'Asia/Karachi'
+      });
       if (!byDay[isoDay]) {
         byDay[isoDay] = { key: isoDay, label, dateLabel: label, income: 0, expense: 0 };
       }
       const val = Number(o.total_price || 0);
       if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
         byDay[isoDay].income += val;
-        // Expense / COGS & fulfillment estimate (~45% of gross or COD pending share)
         byDay[isoDay].expense += Math.round(val * 0.45);
       }
     });
@@ -419,19 +418,26 @@ export default function App() {
       return dayEntries.slice(-14);
     }
 
-    // If all 1,000 orders fall within 1-2 days, bucket by hour
     const byHour = {};
     orders.forEach((o) => {
       if (!o.created_at) return;
       const d = new Date(o.created_at);
       if (Number.isNaN(d.getTime())) return;
-      const hKey = `${o.created_at.slice(0, 13)}:00`;
-      const label = `${String(d.getHours()).padStart(2, '0')}:00`;
+      const pkParts = new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Asia/Karachi',
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        hour12: false
+      }).formatToParts(d);
+      const getPart = (type) => pkParts.find((p) => p.type === type)?.value || '';
+      const hKey = `${d.toISOString().slice(0, 10)}-${getPart('hour')}`;
+      const label = `${getPart('hour')}:00`;
       if (!byHour[hKey]) {
         byHour[hKey] = {
           key: hKey,
           label,
-          dateLabel: `${d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })} · ${label}`,
+          dateLabel: `${getPart('month')} ${getPart('day')} · ${label}`,
           income: 0,
           expense: 0
         };
@@ -518,7 +524,7 @@ export default function App() {
   const handleExportOrders = (list = orders) => {
     const canFin = hasPermission(currentUser, 'view_financials');
     const headers = canFin
-      ? ['Order #', 'Date', 'Customer', 'Phone', 'City', 'Products', 'Total', 'Payment', 'Delivery']
+      ? ['Order #', 'Date', 'Customer', 'Phone', 'City', 'Products', 'Total (PKR)', 'Payment', 'Delivery']
       : ['Order #', 'Date', 'Customer', 'Phone', 'City', 'Products', 'Delivery'];
     const rows = list.map((o) => {
       const fin = getOrderFinancials(o);
@@ -535,11 +541,11 @@ export default function App() {
       }
       return [...base, o.fulfillment_status || 'unfulfilled'];
     });
-    downloadCSV(`corelystic-orders-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    downloadCSV(`edenrobe-orders-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
 
   const handleExportFinancials = (txList) => {
-    const headers = ['Transaction ID', 'Order #', 'Date', 'Customer', 'Channel', 'Gross', 'Fee', 'Net Payout', 'Status'];
+    const headers = ['Transaction ID', 'Order #', 'Date', 'Customer', 'Channel', 'Gross (PKR)', 'Fee', 'Net Payout', 'Status'];
     const rows = txList.map((tx) => [
       tx.id,
       tx.orderNumber,
@@ -551,11 +557,14 @@ export default function App() {
       tx.net,
       tx.status
     ]);
-    downloadCSV(`corelystic-financials-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    downloadCSV(`edenrobe-financials-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
   };
 
   const handleTopBarExport = () => {
-    if (activeTab === 'transactions' || (hasPermission(currentUser, 'view_financials') && !hasPermission(currentUser, 'view_orders'))) {
+    if (
+      activeTab === 'transactions' ||
+      (hasPermission(currentUser, 'view_financials') && !hasPermission(currentUser, 'view_orders'))
+    ) {
       const txRows = orders.map((o) => {
         const fin = getOrderFinancials(o);
         return {
@@ -595,6 +604,10 @@ export default function App() {
   }, [currentUser, isLiveSynced, summary.total_orders, orders.length]);
 
   const renderContent = () => {
+    if (initialLoading) {
+      return <ViewSkeleton />;
+    }
+
     if (!canAccessNav(currentUser, activeTab)) {
       return (
         <div className="surface-card" style={{ textAlign: 'center', padding: '48px 24px' }}>
@@ -614,126 +627,131 @@ export default function App() {
       );
     }
 
-    switch (activeTab) {
-      case 'dashboard':
-        return (
-          <DashboardOverview
-            currentUser={currentUser}
-            currency={currency}
-            summary={summary}
-            todaySummary={todaySummary}
-            yesterdaySummary={yesterdaySummary}
-            orders={orders}
-            products={products}
-            analyticsData={analyticsData}
-            layout={layout}
-            onUpdateLayout={setLayout}
-            onResetLayout={() => setLayout(DEFAULT_LAYOUT)}
-            onNavigate={setActiveTab}
-            onAddProduct={handleAddProduct}
-            onToggleProductSelect={handleToggleProductSelect}
-            globalSearch={globalSearch}
-          />
-        );
-      case 'orders':
-        return (
-          <OrdersView
-            orders={orders}
-            currentUser={currentUser}
-            currency={currency}
-            globalSearch={globalSearch}
-            datePreset={datePreset}
-            startDate={startDate}
-            endDate={endDate}
-            onApplyDatePreset={applyDatePreset}
-            onSetStartDate={(v) => {
-              setStartDate(v);
-              setDatePreset('custom');
-            }}
-            onSetEndDate={(v) => {
-              setEndDate(v);
-              setDatePreset('custom');
-            }}
-            onUpdateOrderStatus={handleUpdateOrderStatus}
-            onExportOrders={handleExportOrders}
-          />
-        );
-      case 'transactions':
-        return (
-          <FinanceView
-            summary={summary}
-            orders={orders}
-            analyticsData={analyticsData}
-            currency={currency}
-            globalSearch={globalSearch}
-            onExportFinancials={handleExportFinancials}
-          />
-        );
-      case 'customers':
-        return (
-          <CustomersView
-            customers={customers}
-            currentUser={currentUser}
-            currency={currency}
-            globalSearch={globalSearch}
-          />
-        );
-      case 'products':
-        return (
-          <ProductsView
-            products={products}
-            currentUser={currentUser}
-            currency={currency}
-            globalSearch={globalSearch}
-            onAddProduct={handleAddProduct}
-            onToggleProductSelect={handleToggleProductSelect}
-          />
-        );
-      case 'users':
-        return (
-          <UsersRolesView
-            users={users}
-            currentUser={currentUser}
-            onCreateUser={handleCreateUser}
-            onUpdateUser={handleUpdateUser}
-            onDeleteUser={handleDeleteUser}
-            onSwitchUser={handleSwitchUser}
-          />
-        );
-      case 'goals':
-        return <GoalsTargetView summary={summary} currency={currency} />;
-      case 'performance':
-        return (
-          <SalesPerformanceView
-            analyticsData={analyticsData}
-            orders={orders}
-            currency={currency}
-          />
-        );
-      case 'marketing':
-        return <MarketingView currency={currency} />;
-      case 'settings':
-        return (
-          <SettingsView
-            brand={brand}
-            onUpdateBrand={setBrand}
-            currency={currency}
-            onChangeCurrency={setCurrency}
-            onResetLayout={() => setLayout(DEFAULT_LAYOUT)}
-            currentUser={currentUser}
-            apiConfig={apiConfig}
-            onUpdateApiConfig={(nextCfg) => {
-              setApiConfig(nextCfg);
-              showToast('success', 'Supabase API configuration saved. Syncing...');
-            }}
-            onRefresh={() => fetchDashboardData(false)}
-          />
-        );
-      case 'help':
-        return <HelpCenterView />;
-      default:
-        return null;
-    }
+    const view = (() => {
+      switch (activeTab) {
+        case 'dashboard':
+          return (
+            <DashboardOverview
+              currentUser={currentUser}
+              currency={currency}
+              summary={summary}
+              todaySummary={todaySummary}
+              yesterdaySummary={yesterdaySummary}
+              orders={orders}
+              products={products}
+              analyticsData={analyticsData}
+              layout={layout}
+              onUpdateLayout={setLayout}
+              onResetLayout={() => setLayout(DEFAULT_LAYOUT)}
+              onNavigate={setActiveTab}
+              onAddProduct={handleAddProduct}
+              onToggleProductSelect={handleToggleProductSelect}
+              globalSearch={globalSearch}
+            />
+          );
+        case 'orders':
+          return (
+            <OrdersView
+              orders={orders}
+              totalOrdersCount={summary.total_orders}
+              currentUser={currentUser}
+              currency={currency}
+              globalSearch={globalSearch}
+              datePreset={datePreset}
+              startDate={startDate}
+              endDate={endDate}
+              onApplyDatePreset={applyDatePreset}
+              onSetStartDate={(v) => {
+                setStartDate(v);
+                setDatePreset('custom');
+              }}
+              onSetEndDate={(v) => {
+                setEndDate(v);
+                setDatePreset('custom');
+              }}
+              onUpdateOrderStatus={handleUpdateOrderStatus}
+              onExportOrders={handleExportOrders}
+            />
+          );
+        case 'transactions':
+          return (
+            <FinanceView
+              summary={summary}
+              orders={orders}
+              analyticsData={analyticsData}
+              currency={currency}
+              globalSearch={globalSearch}
+              onExportFinancials={handleExportFinancials}
+            />
+          );
+        case 'customers':
+          return (
+            <CustomersView
+              customers={customers}
+              currentUser={currentUser}
+              currency={currency}
+              globalSearch={globalSearch}
+            />
+          );
+        case 'products':
+          return (
+            <ProductsView
+              products={products}
+              currentUser={currentUser}
+              currency={currency}
+              globalSearch={globalSearch}
+              onAddProduct={handleAddProduct}
+              onToggleProductSelect={handleToggleProductSelect}
+            />
+          );
+        case 'users':
+          return (
+            <UsersRolesView
+              users={users}
+              currentUser={currentUser}
+              onCreateUser={handleCreateUser}
+              onUpdateUser={handleUpdateUser}
+              onDeleteUser={handleDeleteUser}
+              onSwitchUser={handleSwitchUser}
+            />
+          );
+        case 'goals':
+          return <GoalsTargetView summary={summary} currency={currency} />;
+        case 'performance':
+          return (
+            <SalesPerformanceView
+              analyticsData={analyticsData}
+              orders={orders}
+              currency={currency}
+            />
+          );
+        case 'marketing':
+          return <MarketingView currency={currency} />;
+        case 'settings':
+          return (
+            <SettingsView
+              brand={brand}
+              onUpdateBrand={setBrand}
+              currency={currency}
+              onChangeCurrency={setCurrency}
+              onResetLayout={() => setLayout(DEFAULT_LAYOUT)}
+              currentUser={currentUser}
+              apiConfig={apiConfig}
+              onUpdateApiConfig={(nextCfg) => {
+                setApiConfig(nextCfg);
+                showToast('success', 'Supabase API configuration saved. Syncing...');
+              }}
+              onRefresh={() => fetchDashboardData(false)}
+            />
+          );
+        case 'help':
+          return <HelpCenterView />;
+        default:
+          return null;
+      }
+    })();
+
+    return <Suspense fallback={<ViewSkeleton />}>{view}</Suspense>;
   };
 
   return (

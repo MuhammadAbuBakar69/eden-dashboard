@@ -1,16 +1,47 @@
-# React + Vite
+# edenrobe — Store Analytics & Role-Based Dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Production-ready Shopify store analytics, order management, financial ledger, and role-based user access dashboard built with **React 19**, **Vite 8**, **Recharts**, and **Supabase**.
 
-Currently, two official plugins are available:
+## Features
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **Live Supabase Store Integration**:
+  - Fast indexed queries across `shopify_orders` (30,000+ orders), `shopify_order_items`, and `shopify_customers`, with realtime `postgres_changes` updates and server-side search across all orders.
+  - Pakistani Rupees (`PKR` / `Rs.`, `K`, `Lac`, `Cr`) formatting with `Asia/Karachi` (`PKT`) Today vs. Yesterday KPI comparisons, plus optional `USD` toggle in Settings.
+- **Drag-and-Drop Customization**:
+  - **Drag & Drop Logo**: Drop any PNG/SVG/JPG/WebP onto the sidebar logo header (or in Settings) to rebrand instantly, or reset to the default **edenrobe** logo.
+  - **Customize Widget Mode**: Drag and drop KPI cards and dashboard sections to reorder (with accessible keyboard move controls and show/hide toggles).
+- **Role-Based Access Control (RBAC)**:
+  - **Admin**: Unrestricted access to all views, financial analytics, API configuration, drag-and-drop customization, and **Users & Roles** management.
+  - **Finance User**: Full access to financial KPIs, Income/Expense analytics, Transactions ledger, and CSV exports.
+  - **Order Manager**: Access to the Order List, 30,000+ Supabase order search, delivery addresses, fulfillment updates, and product stock.
+  - **Custom Roles**: Create users with preset roles or 12 granular permission toggles and preview any user's exact view in 1 click.
 
-## React Compiler
+## Setup & Environment
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+1. Copy `.env.example` to `.env` if deploying with custom Supabase credentials (defaults are pre-configured):
 
-## Expanding the Oxlint configuration
+```bash
+cp .env.example .env
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+```env
+VITE_SUPABASE_URL=https://jcecwitwpuxufixfdyae.supabase.co
+VITE_SUPABASE_ANON_KEY=sb_publishable_ISk9ADPsqyeNbkaKaoFoYQ_ooiWD8Ug
+```
+
+2. Install dependencies and run locally:
+
+```bash
+npm install
+npm run dev
+```
+
+3. Lint and build for production:
+
+```bash
+npm run lint
+npm run build
+npm run preview
+```
+
+4. Deploy to Vercel / Netlify / static hosting (`vercel.json` SPA rewrites included).

@@ -48,6 +48,140 @@ export async function testSupabaseConnection() {
   };
 }
 
+const ORDER_COLUMNS =
+  'id, order_number, total_price, currency, financial_status, fulfillment_status, customer_name, customer_email, customer_phone, customer_city, full_address, products_summary, line_items, shipping_address, created_at';
+
+/**
+ * Server-side search across all 30,000+ orders in Supabase.
+ */
+export async function searchOrdersInSupabase({
+  query = '',
+  province = '',
+  city = '',
+  payment = '',
+  fulfillment = '',
+  startDate = '',
+  endDate = '',
+  limit = 150
+} = {}) {
+  const cfg = loadApiConfig();
+  const client = getSupabaseClient();
+  const table = cfg.ordersTable || 'shopify_orders';
+
+  let req = client
+    .from(table)
+    .select(ORDER_COLUMNS)
+    .order('id', { ascending: false })
+    .limit(limit);
+
+  const cleanQ = query.trim().replace(/^#/, '');
+  if (cleanQ) {
+    const safeQ = cleanQ.replace(/[,()]/g, ' ');
+    if (/^\d{4,}$/.test(safeQ)) {
+      req = req.or(
+        `order_number.eq.${safeQ},customer_phone.ilike.%${safeQ}%,customer_name.ilike.%${safeQ}%`
+      );
+    } else {
+      req = req.or(
+        `customer_name.ilike.%${safeQ}%,customer_phone.ilike.%${safeQ}%,customer_city.ilike.%${safeQ}%,products_summary.ilike.%${safeQ}%`
+      );
+    }
+  }
+
+  if (province) {
+    req = req.ilike('full_address', `%${province}%`);
+  }
+  if (city) {
+    req = req.ilike('customer_city', city);
+  }
+  if (payment === 'COD') {
+    req = req.eq('financial_status', 'pending');
+  } else if (payment === 'CC') {
+    req = req.eq('financial_status', 'paid');
+  }
+  if (fulfillment) {
+    req = req.eq('fulfillment_status', fulfillment);
+  }
+  if (startDate) {
+    req = req.gte('created_at', `${startDate}T00:00:00Z`);
+  }
+  if (endDate) {
+    req = req.lte('created_at', `${endDate}T23:59:59Z`);
+  }
+
+  const { data, error } = await req;
+  if (error) throw error;
+  return data || [];
+}
+
+/**
+ * Fast, timeout-free dashboard loader combining exact indexed table counts
+ * with the latest 2,000 orders, 1,000 line items, and top 100 customers.
+ */
+export async function fetchProductionStoreData({ startDate = '', endDate = '', apiConfig } = {}) {
+  const cfg = apiConfig || loadApiConfig();
+  const client = getSupabaseClient();
+  const ordersTable = cfg.ordersTable || 'shopify_orders';
+  const itemsTable = cfg.itemsTable || 'shopify_order_items';
+  const customersTable = cfg.customersTable || 'shopify_customers';
+
+  const pStart = startDate ? `${startDate}T00:00:00Z` : null;
+  const pEnd = endDate ? `${endDate}T23:59:59Z` : null;
+
+  const buildOrderRange = (from, to) => {
+    let q = client
+      .from(ordersTable)
+      .select(ORDER_COLUMNS)
+      .order('id', { ascending: false })
+      .range(from, to);
+    if (pStart) q = q.gte('created_at', pStart);
+    if (pEnd) q = q.lte('created_at', pEnd);
+    return q;
+  };
+
+  const [
+    totalOrdersRes,
+    paidOrdersRes,
+    cancelledOrdersRes,
+    totalCustomersRes,
+    page1Res,
+    page2Res,
+    itemsRes,
+    customersRes
+  ] = await Promise.all([
+    client.from(ordersTable).select('id', { count: 'exact', head: true }),
+    client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'paid'),
+    client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'cancelled'),
+    client.from(customersTable).select('customer_key', { count: 'exact', head: true }),
+    buildOrderRange(0, 999),
+    buildOrderRange(1000, 1999),
+    client
+      .from(itemsTable)
+      .select('product_id, product_name, variant_name, quantity, price, total_price')
+      .order('id', { ascending: false })
+      .limit(1000),
+    client
+      .from(customersTable)
+      .select('*')
+      .order('total_spent', { ascending: false })
+      .limit(100)
+  ]);
+
+  if (page1Res.error) throw page1Res.error;
+
+  const combinedOrders = [...(page1Res.data || []), ...(page2Res.data || [])];
+
+  return {
+    totalOrdersCount: totalOrdersRes.count ?? combinedOrders.length,
+    paidOrdersCount: paidOrdersRes.count ?? 0,
+    cancelledOrdersCount: cancelledOrdersRes.count ?? 0,
+    totalCustomersCount: totalCustomersRes.count ?? 0,
+    orders: combinedOrders,
+    items: itemsRes.data || [],
+    customers: customersRes.data || []
+  };
+}
+
 export function formatCurrency(num, currency = 'PKR', compact = false) {
   const n = Number(num || 0);
   if (Number.isNaN(n)) return currency === 'PKR' ? 'Rs. 0' : '$0';

@@ -199,10 +199,20 @@ const STORAGE_KEYS = {
   apiConfig: 'corelystic_api_config_v1'
 };
 
+const ENV_URL =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL
+    ? import.meta.env.VITE_SUPABASE_URL
+    : 'https://jcecwitwpuxufixfdyae.supabase.co';
+
+const ENV_ANON_KEY =
+  typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY
+    ? import.meta.env.VITE_SUPABASE_ANON_KEY
+    : 'sb_publishable_ISk9ADPsqyeNbkaKaoFoYQ_ooiWD8Ug';
+
 export const DEFAULT_API_CONFIG = {
-  supabaseUrl: 'https://jcecwitwpuxufixfdyae.supabase.co',
-  supabaseAnonKey: 'sb_publishable_ISk9ADPsqyeNbkaKaoFoYQ_ooiWD8Ug',
-  storeApiUrl: 'https://jcecwitwpuxufixfdyae.supabase.co/rest/v1',
+  supabaseUrl: ENV_URL,
+  supabaseAnonKey: ENV_ANON_KEY,
+  storeApiUrl: `${ENV_URL}/rest/v1`,
   ordersTable: 'shopify_orders',
   itemsTable: 'shopify_order_items',
   customersTable: 'shopify_customers',

@@ -7,14 +7,20 @@ import {
   ChevronRight,
   CheckCircle2,
   Clock,
-  Download
+  Download,
+  Database
 } from 'lucide-react';
 import { hasPermission } from '../data/rbac';
-import { formatCurrency, getOrderFinancials } from '../services/shopifyService';
+import {
+  formatCurrency,
+  getOrderFinancials,
+  searchOrdersInSupabase
+} from '../services/shopifyService';
 import ModalDialog from './ModalDialog';
 
 export default function OrdersView({
   orders,
+  totalOrdersCount,
   currentUser,
   currency,
   globalSearch,
@@ -34,15 +40,19 @@ export default function OrdersView({
   const [fulfillmentFilter, setFulfillmentFilter] = useState('');
   const [page, setPage] = useState(0);
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [remoteResults, setRemoteResults] = useState(null);
+  const [searchingRemote, setSearchingRemote] = useState(false);
 
   const PAGE_SIZE = 20;
   const canManageOrders = hasPermission(currentUser, 'manage_orders');
   const canViewFinancials = hasPermission(currentUser, 'view_financials');
   const canExport = hasPermission(currentUser, 'export_data');
 
+  const activeSource = remoteResults !== null ? remoteResults : orders;
+
   const uniqueCities = useMemo(() => {
     const map = new Map();
-    orders.forEach((o) => {
+    activeSource.forEach((o) => {
       if (o.customer_city) {
         const clean = o.customer_city.trim();
         if (clean) {
@@ -52,11 +62,11 @@ export default function OrdersView({
       }
     });
     return Array.from(map.values()).sort();
-  }, [orders]);
+  }, [activeSource]);
 
   const filteredOrders = useMemo(() => {
     const q = (search || globalSearch || '').trim().toLowerCase();
-    return orders.filter((o) => {
+    return activeSource.filter((o) => {
       if (q) {
         const match =
           String(o.order_number || '').toLowerCase().includes(q) ||
@@ -78,12 +88,34 @@ export default function OrdersView({
       if (fulfillmentFilter && (o.fulfillment_status || 'unfulfilled') !== fulfillmentFilter) return false;
       return true;
     });
-  }, [orders, search, globalSearch, provinceFilter, cityFilter, paymentFilter, fulfillmentFilter]);
+  }, [activeSource, search, globalSearch, provinceFilter, cityFilter, paymentFilter, fulfillmentFilter]);
 
   const paginatedOrders = useMemo(() => {
     const start = page * PAGE_SIZE;
     return filteredOrders.slice(start, start + PAGE_SIZE);
   }, [filteredOrders, page]);
+
+  const handleSearchAllSupabase = async () => {
+    setSearchingRemote(true);
+    try {
+      const results = await searchOrdersInSupabase({
+        query: search || globalSearch,
+        province: provinceFilter,
+        city: cityFilter,
+        payment: paymentFilter,
+        fulfillment: fulfillmentFilter,
+        startDate,
+        endDate,
+        limit: 200
+      });
+      setRemoteResults(results);
+      setPage(0);
+    } catch {
+      // Fall back to local results silently
+    } finally {
+      setSearchingRemote(false);
+    }
+  };
 
   const resetFilters = () => {
     setSearch('');
@@ -91,6 +123,7 @@ export default function OrdersView({
     setCityFilter('');
     setPaymentFilter('');
     setFulfillmentFilter('');
+    setRemoteResults(null);
     onApplyDatePreset('all');
     setPage(0);
   };
@@ -110,15 +143,29 @@ export default function OrdersView({
         <div>
           <h1 className="page-header__title">Orders Management</h1>
           <p className="page-header__subtitle">
-            Track fulfillment, customer delivery addresses, and order line items ({filteredOrders.length} orders)
+            {remoteResults !== null
+              ? `Showing ${filteredOrders.length} live Supabase search matches across all ${Number(totalOrdersCount || orders.length).toLocaleString()} store orders`
+              : `Showing ${filteredOrders.length} of ${orders.length} latest loaded (${Number(totalOrdersCount || orders.length).toLocaleString()} total in Supabase)`}
           </p>
         </div>
 
-        {canExport && (
-          <button type="button" className="btn-emerald" onClick={() => onExportOrders(filteredOrders)}>
-            <Download size={14} /> Export Orders CSV
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn-outline"
+            onClick={handleSearchAllSupabase}
+            disabled={searchingRemote}
+            title="Query all 30,000+ orders directly in Supabase"
+          >
+            <Database size={14} />
+            {searchingRemote ? 'Searching Supabase...' : 'Search All Supabase Orders'}
           </button>
-        )}
+          {canExport && (
+            <button type="button" className="btn-emerald" onClick={() => onExportOrders(filteredOrders)}>
+              <Download size={14} /> Export Orders CSV
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Date presets bar */}
