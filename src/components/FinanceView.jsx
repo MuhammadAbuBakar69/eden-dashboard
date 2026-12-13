@@ -41,9 +41,9 @@ export default function FinanceView({
       totalShipping += fin.shipping;
     });
 
-    const netRev = Number(summary.net_revenue || 0) || 12840;
-    const codRev = Number(summary.cod_revenue || 0) || 4320;
-    const ccRev = Number(summary.cc_revenue || 0) || 8520;
+    const netRev = Number(summary.net_revenue || 0);
+    const codRev = Number(summary.cod_revenue || 0);
+    const ccRev = Number(summary.cc_revenue || 0);
 
     return { netRev, codRev, ccRev, totalDiscounts, totalShipping };
   }, [orders, summary]);
@@ -131,8 +131,8 @@ export default function FinanceView({
               <CircleDollarSign size={18} color="#2F4898" />
             </div>
           </div>
-          <div className="kpi-card__value">{formatCurrency(financialStats.netRev, currency)}</div>
-          <div className="kpi-card__delta">Verified gross minus cancellations</div>
+          <div className="kpi-card__value">{formatCurrency(financialStats.netRev, currency, true)}</div>
+          <div className="kpi-card__delta">Exact: {formatCurrency(financialStats.netRev, currency)}</div>
         </div>
 
         <div className="kpi-card kpi-card--orders">
@@ -143,8 +143,8 @@ export default function FinanceView({
               <CreditCard size={18} color="#0A8754" />
             </div>
           </div>
-          <div className="kpi-card__value">{formatCurrency(financialStats.ccRev, currency)}</div>
-          <div className="kpi-card__delta">{formatCount(summary.cc_orders || 184)} paid orders</div>
+          <div className="kpi-card__value">{formatCurrency(financialStats.ccRev, currency, true)}</div>
+          <div className="kpi-card__delta">{formatCount(summary.cc_orders || 0)} paid orders</div>
         </div>
 
         <div className="kpi-card kpi-card--customers">
@@ -155,7 +155,7 @@ export default function FinanceView({
               <Truck size={18} color="#3B5284" />
             </div>
           </div>
-          <div className="kpi-card__value">{formatCurrency(financialStats.codRev, currency)}</div>
+          <div className="kpi-card__value">{formatCurrency(financialStats.codRev, currency, true)}</div>
           <div className="kpi-card__delta" style={{ color: '#475569' }}>
             <Percent size={11} style={{ verticalAlign: 'middle' }} /> Discounts:{' '}
             {formatCurrency(financialStats.totalDiscounts, currency)}

@@ -156,7 +156,7 @@ export default function DashboardOverview({
     const displayOrd = todayOrd > 0 ? todayOrd : allOrd;
     const displayCust = todayCust > 0 ? todayCust : allCust;
 
-    const revValue = formatCurrency(displayRev, currency, displayRev >= 1000000);
+    const revValue = formatCurrency(displayRev, currency, displayRev >= 100000);
     const ordersCount = formatCount(displayOrd);
     const custCount = formatCount(displayCust);
 

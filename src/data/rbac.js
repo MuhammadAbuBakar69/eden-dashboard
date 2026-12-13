@@ -194,7 +194,7 @@ const STORAGE_KEYS = {
   activeUserId: 'corelystic_active_user_v1',
   brand: 'corelystic_brand_v2',
   layout: 'corelystic_layout_v1',
-  currency: 'corelystic_currency_v1',
+  currency: 'edenrobe_currency_v2',
   addedProducts: 'corelystic_added_products_v1',
   apiConfig: 'corelystic_api_config_v1'
 };

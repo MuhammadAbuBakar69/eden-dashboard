@@ -44,7 +44,7 @@ export async function testSupabaseConnection() {
   };
 }
 
-export function formatCurrency(num, currency = 'USD', compact = false) {
+export function formatCurrency(num, currency = 'PKR', compact = false) {
   const n = Number(num || 0);
   if (Number.isNaN(n)) return currency === 'PKR' ? 'Rs. 0' : '$0';
   const sign = n < 0 ? '-' : '';
@@ -181,9 +181,9 @@ export const FALLBACK_ANALYTICS_YEAR = [
 export const FALLBACK_ORDERS = [
   {
     id: 1001,
-    order_number: 4821,
-    total_price: 549.0,
-    currency: 'USD',
+    order_number: 1403019,
+    total_price: 9300,
+    currency: 'PKR',
     financial_status: 'paid',
     fulfillment_status: 'fulfilled',
     customer_name: 'Ayesha Siddiqui',
@@ -191,19 +191,19 @@ export const FALLBACK_ORDERS = [
     customer_phone: '+92 300 4128931',
     customer_city: 'Lahore',
     full_address: 'House 14-B, Gulberg III, Lahore, Punjab',
-    products_summary: 'Playstation 4 Limited Edition (with games) x1',
+    products_summary: 'Embroidered Dobby Waistcoat Suit - ECBTWCS6-099 x1',
     line_items: [
-      { title: 'Playstation 4 Limited Edition (with games)', variant_title: '1TB Black', sku: 'PS4-LE-01', price: 499, quantity: 1 }
+      { title: 'Embroidered Dobby Waistcoat Suit - ECBTWCS6-099', variant_title: '07-8y / Blue', sku: 'ECBTWCS6-099', price: 9300, quantity: 1 }
     ],
-    shipping_charges: 50,
+    shipping_charges: 0,
     total_discounts: 0,
     created_at: new Date(Date.now() - 1000 * 60 * 60 * 3).toISOString()
   },
   {
     id: 1002,
-    order_number: 4820,
-    total_price: 354.0,
-    currency: 'USD',
+    order_number: 1403018,
+    total_price: 6600,
+    currency: 'PKR',
     financial_status: 'pending',
     fulfillment_status: 'unfulfilled',
     customer_name: 'Hamza Tariq',
@@ -211,9 +211,9 @@ export const FALLBACK_ORDERS = [
     customer_phone: '+92 321 9823410',
     customer_city: 'Karachi',
     full_address: 'Plot 22-C, DHA Phase 6, Karachi, Sindh',
-    products_summary: 'Gaming Chair, local pickup only x1',
+    products_summary: 'Printed Khaddar Suit - EWU6A3-37113-3P x2',
     line_items: [
-      { title: 'Gaming Chair, local pickup only', variant_title: 'Emerald Stitch', sku: 'CHR-GM-09', price: 354, quantity: 1 }
+      { title: 'Printed Khaddar Suit - EWU6A3-37113-3P', variant_title: 'Brown', sku: 'EWU6A3-37113-3P', price: 3300, quantity: 2 }
     ],
     shipping_charges: 0,
     total_discounts: 0,
@@ -221,9 +221,9 @@ export const FALLBACK_ORDERS = [
   },
   {
     id: 1003,
-    order_number: 4819,
-    total_price: 858.0,
-    currency: 'USD',
+    order_number: 1403017,
+    total_price: 8250,
+    currency: 'PKR',
     financial_status: 'paid',
     fulfillment_status: 'fulfilled',
     customer_name: 'Zainab Raza',
@@ -231,53 +231,13 @@ export const FALLBACK_ORDERS = [
     customer_phone: '+92 333 5510294',
     customer_city: 'Islamabad',
     full_address: 'Street 7, Sector F-7/2, Islamabad',
-    products_summary: 'UltraWide 4K OLED Gaming Monitor 34" x2',
+    products_summary: '3-Piece Embroidered Cambric Suit x1',
     line_items: [
-      { title: 'UltraWide 4K OLED Gaming Monitor 34"', variant_title: '34-inch OLED', sku: 'MON-34-OLED', price: 429, quantity: 2 }
+      { title: '3-Piece Embroidered Cambric Suit', variant_title: 'Medium', sku: 'EDN-CMB-304', price: 8250, quantity: 1 }
     ],
     shipping_charges: 0,
     total_discounts: 0,
     created_at: new Date(Date.now() - 1000 * 60 * 60 * 24).toISOString()
-  },
-  {
-    id: 1004,
-    order_number: 4818,
-    total_price: 189.0,
-    currency: 'USD',
-    financial_status: 'pending',
-    fulfillment_status: 'unfulfilled',
-    customer_name: 'Usman Farooq',
-    customer_email: 'usman.f@example.com',
-    customer_phone: '+92 345 8812304',
-    customer_city: 'Rawalpindi',
-    full_address: 'Chaklala Scheme III, Rawalpindi, Punjab',
-    products_summary: 'Wireless Noise-Cancelling Studio Headphones x1',
-    line_items: [
-      { title: 'Wireless Noise-Cancelling Studio Headphones', variant_title: 'Matte Slate', sku: 'AUD-NC-20', price: 189, quantity: 1 }
-    ],
-    shipping_charges: 0,
-    total_discounts: 0,
-    created_at: new Date(Date.now() - 1000 * 60 * 60 * 32).toISOString()
-  },
-  {
-    id: 1005,
-    order_number: 4817,
-    total_price: 129.5,
-    currency: 'USD',
-    financial_status: 'cancelled',
-    fulfillment_status: 'unfulfilled',
-    customer_name: 'Mahnoor Sheikh',
-    customer_email: 'mahnoor@example.com',
-    customer_phone: '+92 312 7741023',
-    customer_city: 'Faisalabad',
-    full_address: 'Peoples Colony No. 1, Faisalabad, Punjab',
-    products_summary: 'Mechanical RGB Creator Keyboard Pro x1',
-    line_items: [
-      { title: 'Mechanical RGB Creator Keyboard Pro', variant_title: 'Tactile Brown', sku: 'KBD-RGB-05', price: 129.5, quantity: 1 }
-    ],
-    shipping_charges: 0,
-    total_discounts: 0,
-    created_at: new Date(Date.now() - 1000 * 60 * 60 * 50).toISOString()
   }
 ];
 
