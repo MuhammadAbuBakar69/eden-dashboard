@@ -27,7 +27,7 @@ export function SettingsView({
 }) {
   const canCustomize = hasPermission(currentUser, 'customize_dashboard');
   const isAdmin = hasPermission(currentUser, 'manage_users');
-  const [storeName, setStoreName] = useState(brand.name || 'Corelystic');
+  const [storeName, setStoreName] = useState(brand.name || 'edenrobe');
 
   const [cfgForm, setCfgForm] = useState(apiConfig || DEFAULT_API_CONFIG);
   const [testResult, setTestResult] = useState(null);
@@ -256,7 +256,7 @@ export function SettingsView({
             <button
               type="button"
               className="btn-emerald"
-              onClick={() => onUpdateBrand({ ...brand, name: storeName.trim() || 'Corelystic' })}
+              onClick={() => onUpdateBrand({ ...brand, name: storeName.trim() || 'edenrobe' })}
             >
               Update Brand Name
             </button>

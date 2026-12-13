@@ -192,7 +192,7 @@ export function getInitials(name = '') {
 const STORAGE_KEYS = {
   users: 'corelystic_users_v1',
   activeUserId: 'corelystic_active_user_v1',
-  brand: 'corelystic_brand_v1',
+  brand: 'corelystic_brand_v2',
   layout: 'corelystic_layout_v1',
   currency: 'corelystic_currency_v1',
   addedProducts: 'corelystic_added_products_v1',
@@ -271,7 +271,7 @@ export function loadBrandConfig() {
   } catch {
     // Ignore
   }
-  return { name: 'Corelystic', logoDataUrl: null };
+  return { name: 'edenrobe', logoDataUrl: null };
 }
 
 export function saveBrandConfig(brand) {

@@ -1,24 +1,46 @@
 import React, { useRef, useState } from 'react';
 import { ChevronDown, Upload, RotateCcw } from 'lucide-react';
+import edenrobeLogoWide from '../assets/edenrobe-logo-wide.png';
 
-export function CorelysticDefaultMark({ size = 28 }) {
+export function EdenrobeDefaultLogo({ collapsed = false, height = 30 }) {
+  if (collapsed) {
+    return (
+      <div
+        aria-label="edenrobe"
+        style={{
+          width: 30,
+          height: 30,
+          borderRadius: 8,
+          background: '#111827',
+          color: '#FFFFFF',
+          fontFamily: 'var(--font-display)',
+          fontWeight: 800,
+          fontSize: 16,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          flexShrink: 0,
+          letterSpacing: '-0.03em'
+        }}
+      >
+        e
+      </div>
+    );
+  }
+
   return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 32 32"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      aria-hidden="true"
-      style={{ flexShrink: 0 }}
-    >
-      <circle cx="16" cy="16" r="15" fill="#0E8A6D" />
-      <path
-        d="M16 6.5C14.6 6.5 13.5 7.6 13.5 9V13.5H9C7.6 13.5 6.5 14.6 6.5 16C6.5 17.4 7.6 18.5 9 18.5H13.5V23C13.5 24.4 14.6 25.5 16 25.5C17.4 25.5 18.5 24.4 18.5 23V18.5H23C24.4 18.5 25.5 17.4 25.5 16C25.5 14.6 24.4 13.5 23 13.5H18.5V9C18.5 7.6 17.4 6.5 16 6.5Z"
-        fill="#FFFFFF"
-      />
-      <circle cx="16" cy="16" r="3.2" fill="#0E8A6D" />
-    </svg>
+    <img
+      src={edenrobeLogoWide}
+      alt="edenrobe"
+      style={{
+        height,
+        width: 'auto',
+        maxWidth: '100%',
+        objectFit: 'contain',
+        display: 'block',
+        flexShrink: 0
+      }}
+    />
   );
 }
 
@@ -88,7 +110,7 @@ export function BrandLogoDropzone({
         title={
           canCustomize
             ? 'Drag & drop a logo image here, or click to upload'
-            : brand.name || 'Corelystic'
+            : brand.name || 'edenrobe'
         }
         role={canCustomize ? 'button' : undefined}
         tabIndex={canCustomize ? 0 : undefined}
@@ -101,27 +123,33 @@ export function BrandLogoDropzone({
         aria-label={canCustomize ? 'Upload or drag and drop store logo' : brand.name}
       >
         {brand.logoDataUrl ? (
-          <img
-            src={brand.logoDataUrl}
-            alt={`${brand.name} logo`}
-            style={{
-              width: 28,
-              height: 28,
-              borderRadius: 8,
-              objectFit: 'contain',
-              flexShrink: 0,
-              backgroundColor: '#F8FAFC'
-            }}
-          />
+          <>
+            <img
+              src={brand.logoDataUrl}
+              alt={`${brand.name} logo`}
+              style={{
+                width: collapsed ? 28 : 30,
+                height: collapsed ? 28 : 30,
+                borderRadius: 8,
+                objectFit: 'contain',
+                flexShrink: 0,
+                backgroundColor: '#F8FAFC'
+              }}
+            />
+            {!collapsed && (
+              <span className="brand-dropzone__name">{brand.name || 'edenrobe'}</span>
+            )}
+          </>
         ) : (
-          <CorelysticDefaultMark size={28} />
+          <EdenrobeDefaultLogo collapsed={collapsed} height={30} />
         )}
 
         {!collapsed && (
-          <>
-            <span className="brand-dropzone__name">{brand.name || 'Corelystic'}</span>
-            <ChevronDown size={14} color="#64748B" style={{ flexShrink: 0 }} />
-          </>
+          <ChevronDown
+            size={14}
+            color="#64748B"
+            style={{ flexShrink: 0, marginInlineStart: 'auto' }}
+          />
         )}
 
         {canCustomize && (
@@ -170,7 +198,7 @@ export function BrandLogoDropzone({
       >
         <div
           style={{
-            width: 58,
+            minWidth: 110,
             height: 58,
             borderRadius: 14,
             background: '#FFFFFF',
@@ -179,6 +207,7 @@ export function BrandLogoDropzone({
             alignItems: 'center',
             justifyContent: 'center',
             flexShrink: 0,
+            padding: '6px 12px',
             overflow: 'hidden'
           }}
         >
@@ -186,10 +215,10 @@ export function BrandLogoDropzone({
             <img
               src={brand.logoDataUrl}
               alt="Custom brand logo"
-              style={{ width: '100%', height: '100%', objectFit: 'contain', padding: 4 }}
+              style={{ maxWidth: 130, maxHeight: 44, objectFit: 'contain' }}
             />
           ) : (
-            <CorelysticDefaultMark size={38} />
+            <EdenrobeDefaultLogo height={30} />
           )}
         </div>
 
@@ -232,7 +261,7 @@ export function BrandLogoDropzone({
             className="btn-outline"
             onClick={() => onUpdateBrand({ ...brand, logoDataUrl: null })}
           >
-            <RotateCcw size={13} /> Reset to Corelystic Default Logo
+            <RotateCcw size={13} /> Reset to edenrobe Default Logo
           </button>
         </div>
       )}
