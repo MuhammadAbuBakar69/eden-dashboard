@@ -20,6 +20,7 @@ import {
   CartesianGrid
 } from 'recharts';
 import { formatCurrency, formatCount, formatPKDate, getOrderFinancials } from '../services/shopifyService';
+import DateFilterBar from './DateFilterBar';
 
 export default function FinanceView({
   summary,
@@ -27,6 +28,13 @@ export default function FinanceView({
   analyticsData,
   currency,
   globalSearch,
+  datePreset,
+  startDate,
+  endDate,
+  onApplyDatePreset,
+  onSetStartDate,
+  onSetEndDate,
+  loading,
   onExportFinancials
 }) {
   const [txSearch, setTxSearch] = useState('');
@@ -120,6 +128,16 @@ export default function FinanceView({
           <Download size={14} /> Export Financial Ledger
         </button>
       </div>
+
+      <DateFilterBar
+        datePreset={datePreset}
+        startDate={startDate}
+        endDate={endDate}
+        onApplyPreset={onApplyDatePreset}
+        onStartDateChange={onSetStartDate}
+        onEndDateChange={onSetEndDate}
+        loading={loading}
+      />
 
       {/* Financial KPI Cards */}
       <div className="kpi-grid">

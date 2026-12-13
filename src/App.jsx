@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, lazy, Suspense } from 'react';
 import { Lock, ArrowLeft, CheckCircle2, AlertCircle } from 'lucide-react';
 import './styles/dashboard.css';
 
@@ -160,9 +160,11 @@ export default function App() {
     [addedProducts, liveProducts]
   );
 
+  const toastTimerRef = useRef(null);
   const showToast = useCallback((type, message) => {
     setToast({ type, message });
-    setTimeout(() => setToast(null), 4000);
+    if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = setTimeout(() => setToast(null), 4000);
   }, []);
 
   const handleSwitchUser = (nextId) => {
@@ -787,6 +789,21 @@ export default function App() {
               analyticsData={analyticsData}
               currency={currency}
               globalSearch={globalSearch}
+              datePreset={datePreset}
+              startDate={startDate}
+              endDate={endDate}
+              onApplyDatePreset={applyDatePreset}
+              onSetStartDate={(v) => {
+                setStartDate(v);
+                setDatePreset('custom');
+                setMaxOrders(null);
+              }}
+              onSetEndDate={(v) => {
+                setEndDate(v);
+                setDatePreset('custom');
+                setMaxOrders(null);
+              }}
+              loading={loading}
               onExportFinancials={handleExportFinancials}
             />
           );
@@ -847,7 +864,6 @@ export default function App() {
                 setApiConfig(nextCfg);
                 showToast('success', 'Supabase API configuration saved. Syncing...');
               }}
-              onRefresh={() => fetchDashboardData(false)}
             />
           );
         case 'help':

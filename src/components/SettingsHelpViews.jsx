@@ -22,8 +22,7 @@ export function SettingsView({
   onResetLayout,
   currentUser,
   apiConfig,
-  onUpdateApiConfig,
-  onRefresh
+  onUpdateApiConfig
 }) {
   const canCustomize = hasPermission(currentUser, 'customize_dashboard');
   const isAdmin = hasPermission(currentUser, 'manage_users');
@@ -48,9 +47,6 @@ export function SettingsView({
   const handleSaveApiConfig = (e) => {
     e.preventDefault();
     onUpdateApiConfig(cfgForm);
-    setTimeout(() => {
-      onRefresh?.();
-    }, 100);
   };
 
   return (

@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Search,
   RotateCcw,
-  Calendar,
   ChevronLeft,
   ChevronRight,
   CheckCircle2,
@@ -19,6 +18,7 @@ import {
   toPKDateISO
 } from '../services/shopifyService';
 import ModalDialog from './ModalDialog';
+import DateFilterBar from './DateFilterBar';
 
 export default function OrdersView({
   orders,
@@ -187,85 +187,27 @@ export default function OrdersView({
         </div>
       </div>
 
-      {/* Date presets bar */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 10
+      <DateFilterBar
+        datePreset={datePreset}
+        startDate={startDate}
+        endDate={endDate}
+        onApplyPreset={(p) => {
+          setRemoteResults(null);
+          onApplyDatePreset(p);
+          setPage(0);
         }}
-      >
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-          {[
-            { id: 'all', label: 'All Time' },
-            { id: 'today', label: 'Today' },
-            { id: 'yesterday', label: 'Yesterday' },
-            { id: '7d', label: 'Last 7 Days' },
-            { id: '30d', label: 'Last 30 Days' }
-          ].map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => {
-                setRemoteResults(null);
-                onApplyDatePreset(p.id);
-                setPage(0);
-              }}
-              style={{
-                padding: '6px 12px',
-                borderRadius: 8,
-                border: datePreset === p.id ? '1px solid var(--emerald)' : '1px solid var(--border-default)',
-                background: datePreset === p.id ? 'var(--emerald-soft)' : '#FFFFFF',
-                color: datePreset === p.id ? 'var(--emerald)' : 'var(--text-secondary)',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: 'pointer'
-              }}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            background: '#FFFFFF',
-            padding: '6px 11px',
-            borderRadius: 9,
-            border: '1px solid var(--border-default)'
-          }}
-        >
-          <Calendar size={14} color="#64748B" />
-          <input
-            type="date"
-            aria-label="Start date"
-            value={startDate}
-            onChange={(e) => {
-              setRemoteResults(null);
-              onSetStartDate(e.target.value);
-              setPage(0);
-            }}
-            style={{ border: 'none', fontSize: 12, color: 'var(--text-primary)', outline: 'none' }}
-          />
-          <span style={{ color: '#94A3B8', fontSize: 11.5 }}>to</span>
-          <input
-            type="date"
-            aria-label="End date"
-            value={endDate}
-            onChange={(e) => {
-              setRemoteResults(null);
-              onSetEndDate(e.target.value);
-              setPage(0);
-            }}
-            style={{ border: 'none', fontSize: 12, color: 'var(--text-primary)', outline: 'none' }}
-          />
-        </div>
-      </div>
+        onStartDateChange={(v) => {
+          setRemoteResults(null);
+          onSetStartDate(v);
+          setPage(0);
+        }}
+        onEndDateChange={(v) => {
+          setRemoteResults(null);
+          onSetEndDate(v);
+          setPage(0);
+        }}
+        loading={loadingOrders}
+      />
 
       {/* Main Orders Surface Card */}
       <div className="surface-card" style={{ padding: '16px 18px' }}>

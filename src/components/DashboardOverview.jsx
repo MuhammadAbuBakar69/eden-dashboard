@@ -19,8 +19,6 @@ import {
   RotateCcw,
   ArrowLeft,
   ArrowRight,
-  ArrowUp,
-  ArrowDown,
   Lock,
   ShoppingBag,
   MapPin,
@@ -45,6 +43,8 @@ import {
   normalizePKCity
 } from '../services/shopifyService';
 import ModalDialog from './ModalDialog';
+import DateFilterBar from './DateFilterBar';
+import DraggableSection from './DraggableSection';
 
 function AnalyticsTooltip({ active, payload, label, currency }) {
   if (!active || !payload || !payload.length) return null;
@@ -71,14 +71,27 @@ function AnalyticsTooltip({ active, payload, label, currency }) {
   );
 }
 
-const PROVINCE_COLORS = [
-  '#0A8754',
-  '#3B5BDB',
-  '#06B6D4',
-  '#D97706',
-  '#7C3AED',
-  '#64748B'
-];
+const PROVINCE_COLORS = ['#0A8754', '#3B5BDB', '#06B6D4', '#D97706', '#7C3AED', '#64748B'];
+
+const SECTION_META = {
+  kpi_row: {
+    label: 'KPI Row',
+    hint: 'Drag individual KPI cards below to reorder',
+    ariaLabel: 'Store KPI Summary'
+  },
+  analytics_row: {
+    label: 'Analytics & Top Products',
+    ariaLabel: 'Orders Analytics and Top Products'
+  },
+  geo_row: {
+    label: 'Top Cities & Top Provinces',
+    ariaLabel: 'Top Cities and Top Provinces by Orders'
+  },
+  products_table: {
+    label: 'Top Products Table',
+    ariaLabel: 'Products catalog'
+  }
+};
 
 export default function DashboardOverview({
   currentUser,
@@ -114,7 +127,6 @@ export default function DashboardOverview({
   const [dragOverSectionId, setDragOverSectionId] = useState(null);
   const [hoveredBarIdx, setHoveredBarIdx] = useState(null);
 
-  // Add Product modal state
   const [addProductOpen, setAddProductOpen] = useState(false);
   const [newProdName, setNewProdName] = useState('');
   const [newProdCategory, setNewProdCategory] = useState('Apparel & Store');
@@ -136,7 +148,6 @@ export default function DashboardOverview({
     return `${startDate || '...'} to ${endDate || '...'} (PKT)`;
   }, [isDateFiltered, startDate, endDate]);
 
-  // Reorder helpers
   const reorderList = (list, fromId, toId) => {
     const next = [...list];
     const fromIdx = next.indexOf(fromId);
@@ -164,7 +175,6 @@ export default function DashboardOverview({
     onUpdateLayout({ ...layout, hiddenWidgets: nextHidden });
   };
 
-  // KPI definitions dynamically synchronized with selected custom date range & RBAC
   const kpiCatalog = useMemo(() => {
     const todayRev = Number(todaySummary?.net_revenue ?? 0);
     const yestRev = Number(yesterdaySummary?.net_revenue ?? 0);
@@ -206,9 +216,7 @@ export default function DashboardOverview({
               ? `Exact: ${formatCurrency(allRev, currency)}`
               : todayRev > 0
               ? `Today: ${formatCurrency(todayRev, currency, true)}${
-                  yestRev > 0
-                    ? ` (${pctDelta(todayRev, yestRev, '')})`
-                    : ''
+                  yestRev > 0 ? ` (${pctDelta(todayRev, yestRev, '')})` : ''
                 }`
               : `Exact: ${formatCurrency(allRev, currency)}`,
             cardClass: 'kpi-card--total',
@@ -227,7 +235,7 @@ export default function DashboardOverview({
         label: isDateFiltered ? 'Selected Orders' : 'Total Orders',
         value: formatCount(allOrd),
         delta: isDateFiltered
-          ? `${activeRangeLabel}`
+          ? activeRangeLabel
           : todayOrd > 0
           ? `Today: ${formatCount(todayOrd)} (${pctDelta(todayOrd, yestOrd, '')})`
           : `${formatCount(allOrd)} total orders`,
@@ -286,7 +294,6 @@ export default function DashboardOverview({
     activeRangeLabel
   ]);
 
-  // Top Cities by Orders (computed from date-filtered orders)
   const topCitiesData = useMemo(() => {
     const map = {};
     orders.forEach((o) => {
@@ -297,12 +304,9 @@ export default function DashboardOverview({
         map[city].revenue += Number(o.total_price || 0);
       }
     });
-    return Object.values(map)
-      .sort((a, b) => b.orders - a.orders)
-      .slice(0, 6);
+    return Object.values(map).sort((a, b) => b.orders - a.orders).slice(0, 6);
   }, [orders]);
 
-  // Top Provinces by Orders (computed from date-filtered orders)
   const topProvincesData = useMemo(() => {
     const map = {};
     let total = 0;
@@ -325,14 +329,12 @@ export default function DashboardOverview({
       }));
   }, [orders]);
 
-  // Period-filtered chart series
   const chartSeries = useMemo(() => {
     if (analyticsPeriod === '7d') return analyticsData.slice(-7);
     if (analyticsPeriod === '5d') return analyticsData.slice(-5);
     return analyticsData;
   }, [analyticsData, analyticsPeriod]);
 
-  // 36 segmented vertical pill bars proportional to top 3 products
   const pillSegments = useMemo(() => {
     const items = [];
     for (let i = 0; i < 36; i++) {
@@ -406,781 +408,395 @@ export default function DashboardOverview({
 
   const hiddenSet = new Set(layout.hiddenWidgets || []);
 
-  const renderSection = (sectionId) => {
-    if (hiddenSet.has(sectionId) && !customizeMode) return null;
-
+  const renderSectionBody = (sectionId) => {
     if (sectionId === 'kpi_row') {
       const visibleKpis = (layout.kpiOrder || []).filter(
         (id) => !hiddenSet.has(id) || customizeMode
       );
-
       return (
-        <section
-          key="kpi_row"
-          aria-label="Store KPI Summary"
-          draggable={customizeMode}
-          onDragStart={() => setDraggedSectionId('kpi_row')}
-          onDragOver={(e) => {
-            if (!customizeMode) return;
-            e.preventDefault();
-            setDragOverSectionId('kpi_row');
-          }}
-          onDragLeave={() => setDragOverSectionId(null)}
-          onDrop={() => {
-            if (draggedSectionId && draggedSectionId !== 'kpi_row') {
-              onUpdateLayout({
-                ...layout,
-                sectionOrder: reorderList(layout.sectionOrder, draggedSectionId, 'kpi_row')
-              });
-            }
-            setDraggedSectionId(null);
-            setDragOverSectionId(null);
-          }}
-          className={`widget-shell ${customizeMode ? 'widget-shell--customizing' : ''} ${
-            dragOverSectionId === 'kpi_row' ? 'widget-shell--drop-target' : ''
-          }`}
-          style={{ opacity: hiddenSet.has('kpi_row') ? 0.45 : 1 }}
-        >
-          {customizeMode && (
-            <div className="drag-toolbar">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                <span className="drag-handle" title="Drag section to reorder">
-                  <GripVertical size={13} /> KPI Row
-                </span>
-                <span>Drag individual KPI cards below to reorder</span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 7px', fontSize: 11 }}
-                  onClick={() =>
+        <div className="kpi-grid">
+          {visibleKpis.map((kpiId) => {
+            const card = kpiCatalog[kpiId];
+            if (!card) return null;
+            const isHidden = hiddenSet.has(kpiId);
+
+            return (
+              <div
+                key={kpiId}
+                draggable={customizeMode}
+                onDragStart={(e) => {
+                  e.stopPropagation();
+                  setDraggedKpiId(kpiId);
+                }}
+                onDragOver={(e) => {
+                  if (!customizeMode) return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDragOverKpiId(kpiId);
+                }}
+                onDragLeave={() => setDragOverKpiId(null)}
+                onDrop={(e) => {
+                  e.stopPropagation();
+                  if (draggedKpiId && draggedKpiId !== kpiId) {
                     onUpdateLayout({
                       ...layout,
-                      sectionOrder: stepItem(layout.sectionOrder, 'kpi_row', -1)
-                    })
+                      kpiOrder: reorderList(layout.kpiOrder, draggedKpiId, kpiId)
+                    });
                   }
-                  aria-label="Move KPI Row up"
-                >
-                  <ArrowUp size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 7px', fontSize: 11 }}
-                  onClick={() =>
-                    onUpdateLayout({
-                      ...layout,
-                      sectionOrder: stepItem(layout.sectionOrder, 'kpi_row', 1)
-                    })
-                  }
-                  aria-label="Move KPI Row down"
-                >
-                  <ArrowDown size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 8px', fontSize: 11 }}
-                  onClick={() => toggleWidgetVisibility('kpi_row')}
-                >
-                  {hiddenSet.has('kpi_row') ? <Eye size={12} /> : <EyeOff size={12} />}
-                  {hiddenSet.has('kpi_row') ? 'Show' : 'Hide'}
-                </button>
-              </div>
-            </div>
-          )}
+                  setDraggedKpiId(null);
+                  setDragOverKpiId(null);
+                }}
+                className={`kpi-card ${card.cardClass} ${
+                  draggedKpiId === kpiId ? 'widget-shell--dragging' : ''
+                } ${dragOverKpiId === kpiId ? 'widget-shell--drop-target' : ''}`}
+                style={{
+                  opacity: isHidden ? 0.45 : 1,
+                  cursor: customizeMode ? 'grab' : 'default'
+                }}
+              >
+                <div className="kpi-card__watermark" />
 
-          <div className="kpi-grid">
-            {visibleKpis.map((kpiId) => {
-              const card = kpiCatalog[kpiId];
-              if (!card) return null;
-              const isHidden = hiddenSet.has(kpiId);
-
-              return (
-                <div
-                  key={kpiId}
-                  draggable={customizeMode}
-                  onDragStart={(e) => {
-                    e.stopPropagation();
-                    setDraggedKpiId(kpiId);
-                  }}
-                  onDragOver={(e) => {
-                    if (!customizeMode) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    setDragOverKpiId(kpiId);
-                  }}
-                  onDragLeave={() => setDragOverKpiId(null)}
-                  onDrop={(e) => {
-                    e.stopPropagation();
-                    if (draggedKpiId && draggedKpiId !== kpiId) {
-                      onUpdateLayout({
-                        ...layout,
-                        kpiOrder: reorderList(layout.kpiOrder, draggedKpiId, kpiId)
-                      });
-                    }
-                    setDraggedKpiId(null);
-                    setDragOverKpiId(null);
-                  }}
-                  className={`kpi-card ${card.cardClass} ${
-                    draggedKpiId === kpiId ? 'widget-shell--dragging' : ''
-                  } ${dragOverKpiId === kpiId ? 'widget-shell--drop-target' : ''}`}
-                  style={{
-                    opacity: isHidden ? 0.45 : 1,
-                    cursor: customizeMode ? 'grab' : 'default'
-                  }}
-                >
-                  <div className="kpi-card__watermark" />
-
-                  {customizeMode && (
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        marginBottom: 8
-                      }}
-                    >
-                      <span className="drag-handle" style={{ fontSize: 11 }}>
-                        <GripVertical size={12} /> Drag
-                      </span>
-                      <div style={{ display: 'flex', gap: 4 }}>
-                        <button
-                          type="button"
-                          className="btn-outline"
-                          style={{ padding: '2px 6px', background: '#FFF' }}
-                          onClick={() =>
-                            onUpdateLayout({
-                              ...layout,
-                              kpiOrder: stepItem(layout.kpiOrder, kpiId, -1)
-                            })
-                          }
-                          aria-label={`Move ${card.label} left`}
-                        >
-                          <ArrowLeft size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-outline"
-                          style={{ padding: '2px 6px', background: '#FFF' }}
-                          onClick={() =>
-                            onUpdateLayout({
-                              ...layout,
-                              kpiOrder: stepItem(layout.kpiOrder, kpiId, 1)
-                            })
-                          }
-                          aria-label={`Move ${card.label} right`}
-                        >
-                          <ArrowRight size={11} />
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-outline"
-                          style={{ padding: '2px 6px', background: '#FFF' }}
-                          onClick={() => toggleWidgetVisibility(kpiId)}
-                          aria-label={isHidden ? `Show ${card.label}` : `Hide ${card.label}`}
-                        >
-                          {isHidden ? <Eye size={11} /> : <EyeOff size={11} />}
-                        </button>
-                      </div>
+                {customizeMode && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 8
+                    }}
+                  >
+                    <span className="drag-handle" style={{ fontSize: 11 }}>
+                      <GripVertical size={12} /> Drag
+                    </span>
+                    <div style={{ display: 'flex', gap: 4 }}>
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        style={{ padding: '2px 6px', background: '#FFF' }}
+                        onClick={() =>
+                          onUpdateLayout({
+                            ...layout,
+                            kpiOrder: stepItem(layout.kpiOrder, kpiId, -1)
+                          })
+                        }
+                        aria-label={`Move ${card.label} left`}
+                      >
+                        <ArrowLeft size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        style={{ padding: '2px 6px', background: '#FFF' }}
+                        onClick={() =>
+                          onUpdateLayout({
+                            ...layout,
+                            kpiOrder: stepItem(layout.kpiOrder, kpiId, 1)
+                          })
+                        }
+                        aria-label={`Move ${card.label} right`}
+                      >
+                        <ArrowRight size={11} />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-outline"
+                        style={{ padding: '2px 6px', background: '#FFF' }}
+                        onClick={() => toggleWidgetVisibility(kpiId)}
+                        aria-label={isHidden ? `Show ${card.label}` : `Hide ${card.label}`}
+                      >
+                        {isHidden ? <Eye size={11} /> : <EyeOff size={11} />}
+                      </button>
                     </div>
-                  )}
-
-                  <div className="kpi-card__top">
-                    <span className="kpi-card__label">{card.label}</span>
-                    <div className="kpi-card__icon-box">{card.icon}</div>
                   </div>
+                )}
 
-                  <div className="kpi-card__value" style={{ fontSize: 24 }}>{card.value}</div>
-                  <div className="kpi-card__delta">{card.delta}</div>
+                <div className="kpi-card__top">
+                  <span className="kpi-card__label">{card.label}</span>
+                  <div className="kpi-card__icon-box">{card.icon}</div>
                 </div>
-              );
-            })}
-          </div>
-        </section>
+
+                <div className="kpi-card__value" style={{ fontSize: 24 }}>{card.value}</div>
+                <div className="kpi-card__delta">{card.delta}</div>
+              </div>
+            );
+          })}
+        </div>
       );
     }
 
     if (sectionId === 'analytics_row') {
       return (
-        <section
-          key="analytics_row"
-          aria-label="Orders Analytics and Top Products"
-          draggable={customizeMode}
-          onDragStart={() => setDraggedSectionId('analytics_row')}
-          onDragOver={(e) => {
-            if (!customizeMode) return;
-            e.preventDefault();
-            setDragOverSectionId('analytics_row');
-          }}
-          onDragLeave={() => setDragOverSectionId(null)}
-          onDrop={() => {
-            if (draggedSectionId && draggedSectionId !== 'analytics_row') {
-              onUpdateLayout({
-                ...layout,
-                sectionOrder: reorderList(layout.sectionOrder, draggedSectionId, 'analytics_row')
-              });
-            }
-            setDraggedSectionId(null);
-            setDragOverSectionId(null);
-          }}
-          className={`widget-shell ${customizeMode ? 'widget-shell--customizing' : ''} ${
-            dragOverSectionId === 'analytics_row' ? 'widget-shell--drop-target' : ''
-          }`}
-          style={{ opacity: hiddenSet.has('analytics_row') ? 0.45 : 1 }}
-        >
-          {customizeMode && (
-            <div className="drag-toolbar">
-              <span className="drag-handle">
-                <GripVertical size={13} /> Analytics &amp; Top Products
-              </span>
-              <div style={{ display: 'flex', gap: 4 }}>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 7px', fontSize: 11 }}
-                  onClick={() =>
-                    onUpdateLayout({
-                      ...layout,
-                      sectionOrder: stepItem(layout.sectionOrder, 'analytics_row', -1)
-                    })
-                  }
-                  aria-label="Move Analytics Row up"
-                >
-                  <ArrowUp size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 7px', fontSize: 11 }}
-                  onClick={() =>
-                    onUpdateLayout({
-                      ...layout,
-                      sectionOrder: stepItem(layout.sectionOrder, 'analytics_row', 1)
-                    })
-                  }
-                  aria-label="Move Analytics Row down"
-                >
-                  <ArrowDown size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 8px', fontSize: 11 }}
-                  onClick={() => toggleWidgetVisibility('analytics_row')}
-                >
-                  {hiddenSet.has('analytics_row') ? <Eye size={12} /> : <EyeOff size={12} />}
-                  {hiddenSet.has('analytics_row') ? 'Show' : 'Hide'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="analytics-grid">
-            {/* Orders Analytics Chart */}
-            <div className="surface-card">
-              <div className="surface-card__header" style={{ marginBottom: 10 }}>
-                <div>
-                  <h2 className="surface-card__title">Orders Analytics</h2>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 6 }}>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        fontSize: 12,
-                        color: 'var(--text-secondary)',
-                        fontWeight: 500
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: 7,
-                          height: 7,
-                          borderRadius: '50%',
-                          background: '#0A8754'
-                        }}
-                      />
-                      Income
-                    </span>
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        fontSize: 12,
-                        color: 'var(--text-secondary)',
-                        fontWeight: 500
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: 7,
-                          height: 7,
-                          borderRadius: '50%',
-                          background: '#2F4898'
-                        }}
-                      />
-                      Expense
-                    </span>
-                  </div>
-                </div>
-
-                <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-                  <Calendar
-                    size={14}
-                    color="#475569"
-                    style={{ position: 'absolute', left: 10, pointerEvents: 'none' }}
-                  />
-                  <select
-                    aria-label="Orders analytics period"
-                    value={analyticsPeriod}
-                    onChange={(e) => setAnalyticsPeriod(e.target.value)}
-                    style={{
-                      appearance: 'none',
-                      padding: '7px 28px 7px 30px',
-                      borderRadius: 9,
-                      border: '1px solid var(--border-default)',
-                      background: '#FFFFFF',
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      color: 'var(--text-primary)',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <option value="all">Selected Range</option>
-                    <option value="7d">Recent 7 Buckets</option>
-                    <option value="5d">Recent 5 Buckets</option>
-                  </select>
-                  <ChevronDown
-                    size={13}
-                    color="#64748B"
-                    style={{ position: 'absolute', right: 9, pointerEvents: 'none' }}
-                  />
+        <div className="analytics-grid">
+          <div className="surface-card">
+            <div className="surface-card__header" style={{ marginBottom: 10 }}>
+              <div>
+                <h2 className="surface-card__title">Orders Analytics</h2>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 6 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)', fontWeight: 500 }}>
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#0A8754' }} />
+                    Income
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)', fontWeight: 500 }}>
+                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#2F4898' }} />
+                    Expense
+                  </span>
                 </div>
               </div>
 
-              {canViewFinancials ? (
-                <div style={{ width: '100%', height: 225 }}>
-                  <ResponsiveContainer>
-                    <AreaChart data={chartSeries} margin={{ top: 14, right: 10, left: 0, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id="coreIncomeGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#0A8754" stopOpacity={0.18} />
-                          <stop offset="100%" stopColor="#0A8754" stopOpacity={0} />
-                        </linearGradient>
-                        <linearGradient id="coreExpenseGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#2F4898" stopOpacity={0.14} />
-                          <stop offset="100%" stopColor="#2F4898" stopOpacity={0} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
-                      <XAxis
-                        dataKey="label"
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fontSize: 11.5, fill: '#94A3B8' }}
-                        dy={6}
-                      />
-                      <YAxis hide domain={[0, 'dataMax + 50000']} />
-                      <Tooltip
-                        content={<AnalyticsTooltip currency={currency} />}
-                        cursor={{ stroke: '#CBD5E1', strokeDasharray: '4 4' }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="expense"
-                        stroke="#2F4898"
-                        strokeWidth={1.75}
-                        fill="url(#coreExpenseGrad)"
-                        activeDot={{ r: 5, fill: '#2F4898', stroke: '#FFFFFF', strokeWidth: 2 }}
-                      />
-                      <Area
-                        type="monotone"
-                        dataKey="income"
-                        stroke="#0A8754"
-                        strokeWidth={2}
-                        fill="url(#coreIncomeGrad)"
-                        activeDot={{ r: 5.5, fill: '#0A8754', stroke: '#FFFFFF', strokeWidth: 2.5 }}
-                      />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              ) : (
-                <div
+              <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                <Calendar size={14} color="#475569" style={{ position: 'absolute', left: 10, pointerEvents: 'none' }} />
+                <select
+                  aria-label="Orders analytics period"
+                  value={analyticsPeriod}
+                  onChange={(e) => setAnalyticsPeriod(e.target.value)}
                   style={{
-                    height: 225,
-                    borderRadius: 12,
-                    background: '#F8FAFC',
-                    border: '1px dashed var(--border-default)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    gap: 8,
-                    padding: 20,
-                    textAlign: 'center'
+                    appearance: 'none',
+                    padding: '7px 28px 7px 30px',
+                    borderRadius: 9,
+                    border: '1px solid var(--border-default)',
+                    background: '#FFFFFF',
+                    fontSize: 12.5,
+                    fontWeight: 600,
+                    color: 'var(--text-primary)',
+                    cursor: 'pointer'
                   }}
                 >
-                  <Lock size={22} color="#64748B" />
-                  <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--text-primary)' }}>
-                    Financial Analytics Restricted
-                  </div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 320 }}>
-                    Income &amp; Expense revenue curves require Financial Metrics permission. Use the Orders tab to manage fulfillment.
-                  </div>
-                  {canViewOrders && (
-                    <button
-                      type="button"
-                      className="btn-emerald"
-                      onClick={() => onNavigate('orders')}
-                    >
-                      Open Orders List
-                    </button>
-                  )}
+                  <option value="all">Selected Range</option>
+                  <option value="7d">Recent 7 Buckets</option>
+                  <option value="5d">Recent 5 Buckets</option>
+                </select>
+                <ChevronDown size={13} color="#64748B" style={{ position: 'absolute', right: 9, pointerEvents: 'none' }} />
+              </div>
+            </div>
+
+            {canViewFinancials ? (
+              <div style={{ width: '100%', height: 225 }}>
+                <ResponsiveContainer>
+                  <AreaChart data={chartSeries} margin={{ top: 14, right: 10, left: 0, bottom: 0 }}>
+                    <defs>
+                      <linearGradient id="coreIncomeGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#0A8754" stopOpacity={0.18} />
+                        <stop offset="100%" stopColor="#0A8754" stopOpacity={0} />
+                      </linearGradient>
+                      <linearGradient id="coreExpenseGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#2F4898" stopOpacity={0.14} />
+                        <stop offset="100%" stopColor="#2F4898" stopOpacity={0} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
+                    <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 11.5, fill: '#94A3B8' }} dy={6} />
+                    <YAxis hide domain={[0, 'dataMax + 50000']} />
+                    <Tooltip content={<AnalyticsTooltip currency={currency} />} cursor={{ stroke: '#CBD5E1', strokeDasharray: '4 4' }} />
+                    <Area type="monotone" dataKey="expense" stroke="#2F4898" strokeWidth={1.75} fill="url(#coreExpenseGrad)" activeDot={{ r: 5, fill: '#2F4898', stroke: '#FFFFFF', strokeWidth: 2 }} />
+                    <Area type="monotone" dataKey="income" stroke="#0A8754" strokeWidth={2} fill="url(#coreIncomeGrad)" activeDot={{ r: 5.5, fill: '#0A8754', stroke: '#FFFFFF', strokeWidth: 2.5 }} />
+                  </AreaChart>
+                </ResponsiveContainer>
+              </div>
+            ) : (
+              <div
+                style={{
+                  height: 225,
+                  borderRadius: 12,
+                  background: '#F8FAFC',
+                  border: '1px dashed var(--border-default)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 8,
+                  padding: 20,
+                  textAlign: 'center'
+                }}
+              >
+                <Lock size={22} color="#64748B" />
+                <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--text-primary)' }}>
+                  Financial Analytics Restricted
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 320 }}>
+                  Income &amp; Expense revenue curves require Financial Metrics permission. Use the Orders tab to manage fulfillment.
+                </div>
+                {canViewOrders && (
+                  <button type="button" className="btn-emerald" onClick={() => onNavigate('orders')}>
+                    Open Orders List
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+            <div>
+              <div className="surface-card__header" style={{ marginBottom: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <h2 className="surface-card__title">Top Products</h2>
+                  <Info size={14} color="#94A3B8" />
+                </div>
+                <button
+                  type="button"
+                  className="btn-emerald"
+                  style={{ padding: '6px 12px', fontSize: 12 }}
+                  onClick={() => onNavigate(canViewProducts ? 'products' : 'transactions')}
+                >
+                  See Details
+                </button>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
+                <TrendingUp size={18} color="#64748B" />
+                <span style={{ fontFamily: 'var(--font-display)', fontSize: 25, fontWeight: 700, letterSpacing: '-0.02em', color: 'var(--text-primary)' }}>
+                  {formatCount(totalUnitsSold)}
+                </span>
+                <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--emerald)' }}>Units Sold</span>
+              </div>
+
+              <div className="pill-bars" role="img" aria-label="Sales distribution across top products">
+                {pillSegments.map((seg) => (
+                  <div
+                    key={seg.index}
+                    className="pill-bar-segment"
+                    style={{ backgroundColor: seg.color }}
+                    title={seg.category}
+                    onMouseEnter={() => setHoveredBarIdx(seg.index)}
+                    onMouseLeave={() => setHoveredBarIdx(null)}
+                  />
+                ))}
+              </div>
+              {hoveredBarIdx !== null && (
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: -8, marginBottom: 6, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                  {pillSegments[hoveredBarIdx]?.category}
                 </div>
               )}
             </div>
 
-            {/* Top Products / Top Sales Card */}
-            <div className="surface-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
-              <div>
-                <div className="surface-card__header" style={{ marginBottom: 8 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <h2 className="surface-card__title">Top Products</h2>
-                    <Info size={14} color="#94A3B8" />
-                  </div>
-                  <button
-                    type="button"
-                    className="btn-emerald"
-                    style={{ padding: '6px 12px', fontSize: 12 }}
-                    onClick={() => onNavigate(canViewProducts ? 'products' : 'transactions')}
-                  >
-                    See Details
-                  </button>
-                </div>
-
-                <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginTop: 6 }}>
-                  <TrendingUp size={18} color="#64748B" />
-                  <span
-                    style={{
-                      fontFamily: 'var(--font-display)',
-                      fontSize: 25,
-                      fontWeight: 700,
-                      letterSpacing: '-0.02em',
-                      color: 'var(--text-primary)'
-                    }}
-                  >
-                    {formatCount(totalUnitsSold)}
-                  </span>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--emerald)' }}>
-                    Units Sold
-                  </span>
-                </div>
-
-                <div className="pill-bars" role="img" aria-label="Sales distribution across top products">
-                  {pillSegments.map((seg) => (
-                    <div
-                      key={seg.index}
-                      className="pill-bar-segment"
-                      style={{ backgroundColor: seg.color }}
-                      title={seg.category}
-                      onMouseEnter={() => setHoveredBarIdx(seg.index)}
-                      onMouseLeave={() => setHoveredBarIdx(null)}
-                    />
-                  ))}
-                </div>
-                {hoveredBarIdx !== null && (
+            <div style={{ display: 'flex', flexDirection: 'column' }}>
+              {topCategories.length > 0 ? (
+                topCategories.map((cat, idx) => (
                   <div
+                    key={idx}
+                    onClick={() => onNavigate(canViewProducts ? 'products' : 'orders')}
                     style={{
-                      fontSize: 11,
-                      color: 'var(--text-muted)',
-                      marginTop: -8,
-                      marginBottom: 6,
-                      whiteSpace: 'nowrap',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis'
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      padding: '10px 0',
+                      borderTop: idx > 0 ? '1px solid #F1F5F9' : 'none',
+                      cursor: 'pointer'
                     }}
                   >
-                    {pillSegments[hoveredBarIdx]?.category}
-                  </div>
-                )}
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column' }}>
-                {topCategories.length > 0 ? (
-                  topCategories.map((cat, idx) => (
-                    <div
-                      key={idx}
-                      onClick={() => onNavigate(canViewProducts ? 'products' : 'orders')}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: 10,
-                        padding: '10px 0',
-                        borderTop: idx > 0 ? '1px solid #F1F5F9' : 'none',
-                        cursor: 'pointer'
-                      }}
-                    >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
-                        <span
-                          style={{
-                            width: 9,
-                            height: 9,
-                            borderRadius: 2.5,
-                            background: cat.color,
-                            flexShrink: 0
-                          }}
-                        />
-                        <div style={{ minWidth: 0 }}>
-                          <div
-                            style={{
-                              fontSize: 13,
-                              fontWeight: 600,
-                              color: 'var(--text-primary)',
-                              whiteSpace: 'nowrap',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis'
-                            }}
-                            title={cat.label}
-                          >
-                            {cat.label}
-                          </div>
-                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                            {formatCount(cat.units)} Units
-                            {canViewFinancials && cat.revenue > 0
-                              ? ` · ${formatCurrency(cat.revenue, currency, true)}`
-                              : ''}
-                          </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0, flex: 1 }}>
+                      <span style={{ width: 9, height: 9, borderRadius: 2.5, background: cat.color, flexShrink: 0 }} />
+                      <div style={{ minWidth: 0 }}>
+                        <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={cat.label}>
+                          {cat.label}
+                        </div>
+                        <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                          {formatCount(cat.units)} Units
+                          {canViewFinancials && cat.revenue > 0 ? ` · ${formatCurrency(cat.revenue, currency, true)}` : ''}
                         </div>
                       </div>
-                      <ExternalLink size={14} color="#94A3B8" style={{ flexShrink: 0 }} />
                     </div>
-                  ))
-                ) : (
-                  <div style={{ fontSize: 12.5, color: 'var(--text-muted)', padding: '12px 0' }}>
-                    No product sales recorded in this date range.
+                    <ExternalLink size={14} color="#94A3B8" style={{ flexShrink: 0 }} />
                   </div>
-                )}
-              </div>
+                ))
+              ) : (
+                <div style={{ fontSize: 12.5, color: 'var(--text-muted)', padding: '12px 0' }}>
+                  No product sales recorded in this date range.
+                </div>
+              )}
             </div>
           </div>
-        </section>
+        </div>
       );
     }
 
     if (sectionId === 'geo_row') {
       return (
-        <section
-          key="geo_row"
-          aria-label="Top Cities and Top Provinces by Orders"
-          draggable={customizeMode}
-          onDragStart={() => setDraggedSectionId('geo_row')}
-          onDragOver={(e) => {
-            if (!customizeMode) return;
-            e.preventDefault();
-            setDragOverSectionId('geo_row');
-          }}
-          onDragLeave={() => setDragOverSectionId(null)}
-          onDrop={() => {
-            if (draggedSectionId && draggedSectionId !== 'geo_row') {
-              onUpdateLayout({
-                ...layout,
-                sectionOrder: reorderList(layout.sectionOrder, draggedSectionId, 'geo_row')
-              });
-            }
-            setDraggedSectionId(null);
-            setDragOverSectionId(null);
-          }}
-          className={`widget-shell ${customizeMode ? 'widget-shell--customizing' : ''} ${
-            dragOverSectionId === 'geo_row' ? 'widget-shell--drop-target' : ''
-          }`}
-          style={{ opacity: hiddenSet.has('geo_row') ? 0.45 : 1 }}
-        >
-          {customizeMode && (
-            <div className="drag-toolbar">
-              <span className="drag-handle">
-                <GripVertical size={13} /> Top Cities &amp; Top Provinces
-              </span>
-              <div style={{ display: 'flex', gap: 4 }}>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 7px', fontSize: 11 }}
-                  onClick={() =>
-                    onUpdateLayout({
-                      ...layout,
-                      sectionOrder: stepItem(layout.sectionOrder, 'geo_row', -1)
-                    })
-                  }
-                  aria-label="Move Regional Section up"
-                >
-                  <ArrowUp size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 7px', fontSize: 11 }}
-                  onClick={() =>
-                    onUpdateLayout({
-                      ...layout,
-                      sectionOrder: stepItem(layout.sectionOrder, 'geo_row', 1)
-                    })
-                  }
-                  aria-label="Move Regional Section down"
-                >
-                  <ArrowDown size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 8px', fontSize: 11 }}
-                  onClick={() => toggleWidgetVisibility('geo_row')}
-                >
-                  {hiddenSet.has('geo_row') ? <Eye size={12} /> : <EyeOff size={12} />}
-                  {hiddenSet.has('geo_row') ? 'Show' : 'Hide'}
-                </button>
+        <div className="geo-grid">
+          <div className="surface-card">
+            <div className="surface-card__header">
+              <div>
+                <h2 className="surface-card__title">Top Cities Orders</h2>
+                <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
+                  Highest order volume cities ({activeRangeLabel})
+                </p>
               </div>
+              <MapPin size={17} color="#0A8754" />
             </div>
-          )}
 
-          <div className="geo-grid">
-            {/* Top Cities by Orders */}
-            <div className="surface-card">
-              <div className="surface-card__header">
-                <div>
-                  <h2 className="surface-card__title">Top Cities Orders</h2>
-                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
-                    Highest order volume cities ({activeRangeLabel})
-                  </p>
-                </div>
-                <MapPin size={17} color="#0A8754" />
+            {topCitiesData.length > 0 ? (
+              <div style={{ width: '100%', height: 220 }}>
+                <ResponsiveContainer>
+                  <BarChart data={topCitiesData} layout="vertical" margin={{ top: 4, right: 18, left: 6, bottom: 4 }}>
+                    <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#F1F5F9" />
+                    <XAxis type="number" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: '#94A3B8' }} />
+                    <YAxis dataKey="city" type="category" axisLine={false} tickLine={false} width={92} tick={{ fontSize: 12, fill: '#334155', fontWeight: 600 }} />
+                    <Tooltip
+                      formatter={(val, name, props) => {
+                        if (name === 'orders') {
+                          const revNote =
+                            canViewFinancials && props?.payload?.revenue
+                              ? ` · ${formatCurrency(props.payload.revenue, currency, true)}`
+                              : '';
+                          return [`${formatCount(val)} orders${revNote}`, 'Orders'];
+                        }
+                        return [val, name];
+                      }}
+                      contentStyle={{ borderRadius: 10, border: '1px solid #E2E8F0', fontSize: 12 }}
+                    />
+                    <Bar dataKey="orders" fill="#0A8754" radius={[0, 6, 6, 0]} barSize={18} />
+                  </BarChart>
+                </ResponsiveContainer>
               </div>
+            ) : (
+              <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
+                No city order data for the selected date range.
+              </div>
+            )}
+          </div>
 
-              {topCitiesData.length > 0 ? (
-                <div style={{ width: '100%', height: 220 }}>
-                  <ResponsiveContainer>
-                    <BarChart
-                      data={topCitiesData}
-                      layout="vertical"
-                      margin={{ top: 4, right: 18, left: 6, bottom: 4 }}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" horizontal={false} stroke="#F1F5F9" />
-                      <XAxis
-                        type="number"
-                        axisLine={false}
-                        tickLine={false}
-                        tick={{ fontSize: 11, fill: '#94A3B8' }}
-                      />
-                      <YAxis
-                        dataKey="city"
-                        type="category"
-                        axisLine={false}
-                        tickLine={false}
-                        width={92}
-                        tick={{ fontSize: 12, fill: '#334155', fontWeight: 600 }}
-                      />
-                      <Tooltip
-                        formatter={(val, name, props) => {
-                          if (name === 'orders') {
-                            const revNote =
-                              canViewFinancials && props?.payload?.revenue
-                                ? ` · ${formatCurrency(props.payload.revenue, currency, true)}`
-                                : '';
-                            return [`${formatCount(val)} orders${revNote}`, 'Orders'];
-                          }
-                          return [val, name];
-                        }}
-                        contentStyle={{
-                          borderRadius: 10,
-                          border: '1px solid #E2E8F0',
-                          fontSize: 12
-                        }}
-                      />
-                      <Bar dataKey="orders" fill="#0A8754" radius={[0, 6, 6, 0]} barSize={18} />
-                    </BarChart>
-                  </ResponsiveContainer>
+          <div className="surface-card">
+            <div className="surface-card__header">
+              <div>
+                <h2 className="surface-card__title">Top Province Orders</h2>
+                <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
+                  Regional order distribution across Pakistan ({activeRangeLabel})
+                </p>
+              </div>
+              <Map size={17} color="#3B5BDB" />
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {topProvincesData.map((item) => (
+                <div key={item.province}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, marginBottom: 5 }}>
+                    <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{item.province}</span>
+                    <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
+                      {formatCount(item.orders)} orders ({item.share}%)
+                      {canViewFinancials && item.revenue > 0 ? ` · ${formatCurrency(item.revenue, currency, true)}` : ''}
+                    </span>
+                  </div>
+                  <div style={{ height: 8, borderRadius: 999, background: '#F1F5F9', overflow: 'hidden' }}>
+                    <div style={{ width: `${Math.max(item.share, 3)}%`, height: '100%', borderRadius: 999, background: item.color, transition: 'width 0.3s ease' }} />
+                  </div>
                 </div>
-              ) : (
+              ))}
+
+              {topProvincesData.length === 0 && (
                 <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
-                  No city order data for the selected date range.
+                  No province order data for the selected date range.
                 </div>
               )}
             </div>
-
-            {/* Top Provinces by Orders */}
-            <div className="surface-card">
-              <div className="surface-card__header">
-                <div>
-                  <h2 className="surface-card__title">Top Province Orders</h2>
-                  <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
-                    Regional order distribution across Pakistan ({activeRangeLabel})
-                  </p>
-                </div>
-                <Map size={17} color="#3B5BDB" />
-              </div>
-
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                {topProvincesData.map((item) => (
-                  <div key={item.province}>
-                    <div
-                      style={{
-                        display: 'flex',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        fontSize: 12.5,
-                        marginBottom: 5
-                      }}
-                    >
-                      <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
-                        {item.province}
-                      </span>
-                      <span style={{ color: 'var(--text-secondary)', fontWeight: 600 }}>
-                        {formatCount(item.orders)} orders ({item.share}%)
-                        {canViewFinancials && item.revenue > 0
-                          ? ` · ${formatCurrency(item.revenue, currency, true)}`
-                          : ''}
-                      </span>
-                    </div>
-                    <div
-                      style={{
-                        height: 8,
-                        borderRadius: 999,
-                        background: '#F1F5F9',
-                        overflow: 'hidden'
-                      }}
-                    >
-                      <div
-                        style={{
-                          width: `${Math.max(item.share, 3)}%`,
-                          height: '100%',
-                          borderRadius: 999,
-                          background: item.color,
-                          transition: 'width 0.3s ease'
-                        }}
-                      />
-                    </div>
-                  </div>
-                ))}
-
-                {topProvincesData.length === 0 && (
-                  <div style={{ padding: 28, textAlign: 'center', color: 'var(--text-muted)', fontSize: 12.5 }}>
-                    No province order data for the selected date range.
-                  </div>
-                )}
-              </div>
-            </div>
           </div>
-        </section>
+        </div>
       );
     }
 
     if (sectionId === 'products_table') {
       if (!canViewProducts && canViewOrders) {
         return (
-          <section key="products_table" className="surface-card">
+          <div className="surface-card">
             <div className="surface-card__header">
               <h2 className="surface-card__title">Recent Orders Snapshot</h2>
               <button type="button" className="btn-emerald" onClick={() => onNavigate('orders')}>
@@ -1203,16 +819,10 @@ export default function DashboardOverview({
                     <tr key={o.id}>
                       <td style={{ fontWeight: 700, color: 'var(--emerald)' }}>#{o.order_number}</td>
                       <td>{o.customer_name}</td>
-                      <td>{o.customer_city || '—'}</td>
+                      <td>{normalizePKCity(o.customer_city)}</td>
                       <td>{o.products_summary}</td>
                       <td>
-                        <span
-                          className={`status-pill ${
-                            o.fulfillment_status === 'fulfilled'
-                              ? 'status-pill--success'
-                              : 'status-pill--warning'
-                          }`}
-                        >
+                        <span className={`status-pill ${o.fulfillment_status === 'fulfilled' ? 'status-pill--success' : 'status-pill--warning'}`}>
                           {o.fulfillment_status || 'unfulfilled'}
                         </span>
                       </td>
@@ -1221,254 +831,118 @@ export default function DashboardOverview({
                 </tbody>
               </table>
             </div>
-          </section>
+          </div>
         );
       }
 
       return (
-        <section
-          key="products_table"
-          aria-label="Products catalog"
-          draggable={customizeMode}
-          onDragStart={() => setDraggedSectionId('products_table')}
-          onDragOver={(e) => {
-            if (!customizeMode) return;
-            e.preventDefault();
-            setDragOverSectionId('products_table');
-          }}
-          onDragLeave={() => setDragOverSectionId(null)}
-          onDrop={() => {
-            if (draggedSectionId && draggedSectionId !== 'products_table') {
-              onUpdateLayout({
-                ...layout,
-                sectionOrder: reorderList(layout.sectionOrder, draggedSectionId, 'products_table')
-              });
-            }
-            setDraggedSectionId(null);
-            setDragOverSectionId(null);
-          }}
-          className={`widget-shell ${customizeMode ? 'widget-shell--customizing' : ''} ${
-            dragOverSectionId === 'products_table' ? 'widget-shell--drop-target' : ''
-          }`}
-          style={{ opacity: hiddenSet.has('products_table') ? 0.45 : 1 }}
-        >
-          {customizeMode && (
-            <div className="drag-toolbar">
-              <span className="drag-handle">
-                <GripVertical size={13} /> Top Products Table
-              </span>
-              <div style={{ display: 'flex', gap: 4 }}>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 7px', fontSize: 11 }}
-                  onClick={() =>
-                    onUpdateLayout({
-                      ...layout,
-                      sectionOrder: stepItem(layout.sectionOrder, 'products_table', -1)
-                    })
-                  }
-                  aria-label="Move Products Table up"
-                >
-                  <ArrowUp size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 7px', fontSize: 11 }}
-                  onClick={() =>
-                    onUpdateLayout({
-                      ...layout,
-                      sectionOrder: stepItem(layout.sectionOrder, 'products_table', 1)
-                    })
-                  }
-                  aria-label="Move Products Table down"
-                >
-                  <ArrowDown size={12} />
-                </button>
-                <button
-                  type="button"
-                  className="btn-outline"
-                  style={{ padding: '3px 8px', fontSize: 11 }}
-                  onClick={() => toggleWidgetVisibility('products_table')}
-                >
-                  {hiddenSet.has('products_table') ? <Eye size={12} /> : <EyeOff size={12} />}
-                  {hiddenSet.has('products_table') ? 'Show' : 'Hide'}
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="surface-card">
-            <div className="surface-card__header">
-              <div>
-                <h2 className="surface-card__title" id="overview-products-heading">
-                  Top Products
-                </h2>
-                <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
-                  Ranked by units sold ({activeRangeLabel})
-                </p>
-              </div>
-
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
-                <label
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 7,
-                    background: '#F8FAFC',
-                    border: '1px solid var(--border-default)',
-                    borderRadius: 9,
-                    padding: '6px 11px'
-                  }}
-                >
-                  <Search size={14} color="#94A3B8" />
-                  <input
-                    type="search"
-                    placeholder="Search Product..."
-                    value={productSearch}
-                    onChange={(e) => setProductSearch(e.target.value)}
-                    style={{
-                      border: 'none',
-                      background: 'transparent',
-                      outline: 'none',
-                      fontSize: 12.5,
-                      width: 150,
-                      color: 'var(--text-primary)'
-                    }}
-                  />
-                </label>
-
-                <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
-                  <select
-                    aria-label="Filter products by status"
-                    value={productStatusFilter}
-                    onChange={(e) => setProductStatusFilter(e.target.value)}
-                    style={{
-                      appearance: 'none',
-                      padding: '7px 28px 7px 12px',
-                      borderRadius: 9,
-                      border: '1px solid var(--border-default)',
-                      background: '#FFFFFF',
-                      fontSize: 12.5,
-                      fontWeight: 600,
-                      color: 'var(--text-primary)',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    <option value="all">All Status</option>
-                    <option value="In Stock">In Stock</option>
-                    <option value="Low Stock">Low Stock</option>
-                    <option value="Out of Stock">Out of Stock</option>
-                  </select>
-                  <ChevronDown
-                    size={13}
-                    color="#64748B"
-                    style={{ position: 'absolute', right: 9, pointerEvents: 'none' }}
-                  />
-                </div>
-
-                {canManageProducts && (
-                  <button
-                    type="button"
-                    className="btn-emerald"
-                    onClick={() => setAddProductOpen(true)}
-                  >
-                    <span>Add New Product</span>
-                    <PlusCircle size={14} />
-                  </button>
-                )}
-              </div>
+        <div className="surface-card">
+          <div className="surface-card__header">
+            <div>
+              <h2 className="surface-card__title" id="overview-products-heading">
+                Top Products
+              </h2>
+              <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
+                Ranked by units sold ({activeRangeLabel})
+              </p>
             </div>
 
-            <div
-              className="table-wrapper"
-              tabIndex={0}
-              role="region"
-              aria-labelledby="overview-products-heading"
-            >
-              <table className="core-table">
-                <thead>
-                  <tr>
-                    <th style={{ width: 42 }}>
-                      <span className="sr-only">Select</span>
-                    </th>
-                    <th>Product</th>
-                    {canViewFinancials && <th>Price</th>}
-                    <th>Sold</th>
-                    <th>Stock</th>
-                    {canViewFinancials && <th>Revenue</th>}
-                    <th>Status</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredProducts.slice(0, 12).map((item) => {
-                    const pillClass =
-                      item.status === 'In Stock'
-                        ? 'status-pill--success'
-                        : item.status === 'Low Stock'
-                        ? 'status-pill--warning'
-                        : 'status-pill--danger';
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 10 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 7, background: '#F8FAFC', border: '1px solid var(--border-default)', borderRadius: 9, padding: '6px 11px' }}>
+                <Search size={14} color="#94A3B8" />
+                <input
+                  type="search"
+                  placeholder="Search Product..."
+                  value={productSearch}
+                  onChange={(e) => setProductSearch(e.target.value)}
+                  style={{ border: 'none', background: 'transparent', outline: 'none', fontSize: 12.5, width: 150, color: 'var(--text-primary)' }}
+                />
+              </label>
 
-                    return (
-                      <tr key={item.id} className={item.selected ? 'is-selected' : ''}>
-                        <td>
-                          <input
-                            type="checkbox"
-                            className="core-checkbox"
-                            checked={Boolean(item.selected)}
-                            onChange={() => onToggleProductSelect(item.id)}
-                            aria-label={`Select ${item.name}`}
-                          />
-                        </td>
-                        <td style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
-                          {item.name}
-                        </td>
-                        {canViewFinancials && (
-                          <td style={{ fontWeight: 500 }}>
-                            {formatCurrency(item.price, currency)}
-                          </td>
-                        )}
-                        <td style={{ fontWeight: 700, color: 'var(--emerald)' }}>
-                          {formatCount(item.unitsSold)}
-                        </td>
-                        <td style={{ fontWeight: 500 }}>{item.stock}</td>
-                        {canViewFinancials && (
-                          <td style={{ fontWeight: 600 }}>
-                            {formatCurrency(item.revenue, currency)}
-                          </td>
-                        )}
-                        <td>
-                          <span className={`status-pill ${pillClass}`}>
-                            <span
-                              style={{
-                                width: 6,
-                                height: 6,
-                                borderRadius: '50%',
-                                background: 'currentColor'
-                              }}
-                            />
-                            {item.status}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {filteredProducts.length === 0 && (
-                    <tr>
-                      <td
-                        colSpan={canViewFinancials ? 7 : 5}
-                        style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}
-                      >
-                        No products match your search or selected date range.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
+              <div style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}>
+                <select
+                  aria-label="Filter products by status"
+                  value={productStatusFilter}
+                  onChange={(e) => setProductStatusFilter(e.target.value)}
+                  style={{ appearance: 'none', padding: '7px 28px 7px 12px', borderRadius: 9, border: '1px solid var(--border-default)', background: '#FFFFFF', fontSize: 12.5, fontWeight: 600, color: 'var(--text-primary)', cursor: 'pointer' }}
+                >
+                  <option value="all">All Status</option>
+                  <option value="In Stock">In Stock</option>
+                  <option value="Low Stock">Low Stock</option>
+                  <option value="Out of Stock">Out of Stock</option>
+                </select>
+                <ChevronDown size={13} color="#64748B" style={{ position: 'absolute', right: 9, pointerEvents: 'none' }} />
+              </div>
+
+              {canManageProducts && (
+                <button type="button" className="btn-emerald" onClick={() => setAddProductOpen(true)}>
+                  <span>Add New Product</span>
+                  <PlusCircle size={14} />
+                </button>
+              )}
             </div>
           </div>
-        </section>
+
+          <div className="table-wrapper" tabIndex={0} role="region" aria-labelledby="overview-products-heading">
+            <table className="core-table">
+              <thead>
+                <tr>
+                  <th style={{ width: 42 }}>
+                    <span className="sr-only">Select</span>
+                  </th>
+                  <th>Product</th>
+                  {canViewFinancials && <th>Price</th>}
+                  <th>Sold</th>
+                  <th>Stock</th>
+                  {canViewFinancials && <th>Revenue</th>}
+                  <th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filteredProducts.slice(0, 12).map((item) => {
+                  const pillClass =
+                    item.status === 'In Stock'
+                      ? 'status-pill--success'
+                      : item.status === 'Low Stock'
+                      ? 'status-pill--warning'
+                      : 'status-pill--danger';
+
+                  return (
+                    <tr key={item.id} className={item.selected ? 'is-selected' : ''}>
+                      <td>
+                        <input
+                          type="checkbox"
+                          className="core-checkbox"
+                          checked={Boolean(item.selected)}
+                          onChange={() => onToggleProductSelect(item.id)}
+                          aria-label={`Select ${item.name}`}
+                        />
+                      </td>
+                      <td style={{ fontWeight: 500, color: 'var(--text-primary)' }}>{item.name}</td>
+                      {canViewFinancials && <td style={{ fontWeight: 500 }}>{formatCurrency(item.price, currency)}</td>}
+                      <td style={{ fontWeight: 700, color: 'var(--emerald)' }}>{formatCount(item.unitsSold)}</td>
+                      <td style={{ fontWeight: 500 }}>{item.stock}</td>
+                      {canViewFinancials && <td style={{ fontWeight: 600 }}>{formatCurrency(item.revenue, currency)}</td>}
+                      <td>
+                        <span className={`status-pill ${pillClass}`}>
+                          <span style={{ width: 6, height: 6, borderRadius: '50%', background: 'currentColor' }} />
+                          {item.status}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filteredProducts.length === 0 && (
+                  <tr>
+                    <td colSpan={canViewFinancials ? 7 : 5} style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                      No products match your search or selected date range.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
       );
     }
 
@@ -1477,7 +951,6 @@ export default function DashboardOverview({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      {/* Page Title & Customize Widget Action */}
       <div className="page-header">
         <div>
           <h1 className="page-header__title">Your Store at a Glance</h1>
@@ -1507,96 +980,15 @@ export default function DashboardOverview({
         </div>
       </div>
 
-      {/* Global Date Filter Bar: Custom Date updates ALL widgets & cards */}
-      <div
-        style={{
-          display: 'flex',
-          flexWrap: 'wrap',
-          justifyContent: 'space-between',
-          alignItems: 'center',
-          gap: 10,
-          background: '#FFFFFF',
-          border: '1px solid var(--border-subtle)',
-          borderRadius: 12,
-          padding: '10px 14px',
-          boxShadow: 'var(--shadow-card)'
-        }}
-      >
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-          {[
-            { id: 'all', label: 'All Time' },
-            { id: 'today', label: 'Today' },
-            { id: 'yesterday', label: 'Yesterday' },
-            { id: '7d', label: 'Last 7 Days' },
-            { id: '30d', label: 'Last 30 Days' }
-          ].map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => onApplyDatePreset(p.id)}
-              style={{
-                padding: '6px 12px',
-                borderRadius: 8,
-                border: datePreset === p.id ? '1px solid var(--emerald)' : '1px solid var(--border-default)',
-                background: datePreset === p.id ? 'var(--emerald-soft)' : '#FFFFFF',
-                color: datePreset === p.id ? 'var(--emerald)' : 'var(--text-secondary)',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: 'pointer'
-              }}
-            >
-              {p.label}
-            </button>
-          ))}
-          {loading && (
-            <span style={{ fontSize: 11.5, color: 'var(--emerald)', fontWeight: 600, marginInlineStart: 6 }}>
-              Updating...
-            </span>
-          )}
-        </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              background: '#F8FAFC',
-              padding: '5px 10px',
-              borderRadius: 9,
-              border: '1px solid var(--border-default)'
-            }}
-          >
-            <Calendar size={14} color="#64748B" />
-            <input
-              type="date"
-              aria-label="Dashboard start date"
-              value={startDate}
-              onChange={(e) => onSetStartDate(e.target.value)}
-              style={{ border: 'none', background: 'transparent', fontSize: 12, color: 'var(--text-primary)', outline: 'none' }}
-            />
-            <span style={{ color: '#94A3B8', fontSize: 11.5 }}>to</span>
-            <input
-              type="date"
-              aria-label="Dashboard end date"
-              value={endDate}
-              onChange={(e) => onSetEndDate(e.target.value)}
-              style={{ border: 'none', background: 'transparent', fontSize: 12, color: 'var(--text-primary)', outline: 'none' }}
-            />
-          </div>
-
-          {isDateFiltered && (
-            <button
-              type="button"
-              className="btn-outline"
-              onClick={() => onApplyDatePreset('all')}
-              style={{ color: '#DC2626', borderColor: '#FECACA', background: '#FEF2F2', padding: '5px 10px', fontSize: 12 }}
-            >
-              <RotateCcw size={12} /> Clear Date
-            </button>
-          )}
-        </div>
-      </div>
+      <DateFilterBar
+        datePreset={datePreset}
+        startDate={startDate}
+        endDate={endDate}
+        onApplyPreset={onApplyDatePreset}
+        onStartDateChange={onSetStartDate}
+        onEndDateChange={onSetEndDate}
+        loading={loading}
+      />
 
       {customizeMode && (
         <div
@@ -1623,10 +1015,58 @@ export default function DashboardOverview({
         </div>
       )}
 
-      {/* Render Dashboard Sections in User-Customized Drag-and-Drop Order */}
-      {(layout.sectionOrder || []).map((sectionId) => renderSection(sectionId))}
+      {(layout.sectionOrder || []).map((sectionId) => {
+        const isHidden = hiddenSet.has(sectionId);
+        if (isHidden && !customizeMode) return null;
+        const meta = SECTION_META[sectionId];
+        if (!meta) return null;
 
-      {/* Add New Product Dialog */}
+        return (
+          <DraggableSection
+            key={sectionId}
+            sectionId={sectionId}
+            label={meta.label}
+            hint={meta.hint}
+            ariaLabel={meta.ariaLabel}
+            customizeMode={customizeMode}
+            isHidden={isHidden}
+            isDropTarget={dragOverSectionId === sectionId}
+            onDragStart={() => setDraggedSectionId(sectionId)}
+            onDragOver={(e) => {
+              if (!customizeMode) return;
+              e.preventDefault();
+              setDragOverSectionId(sectionId);
+            }}
+            onDragLeave={() => setDragOverSectionId(null)}
+            onDrop={() => {
+              if (draggedSectionId && draggedSectionId !== sectionId) {
+                onUpdateLayout({
+                  ...layout,
+                  sectionOrder: reorderList(layout.sectionOrder, draggedSectionId, sectionId)
+                });
+              }
+              setDraggedSectionId(null);
+              setDragOverSectionId(null);
+            }}
+            onMoveUp={() =>
+              onUpdateLayout({
+                ...layout,
+                sectionOrder: stepItem(layout.sectionOrder, sectionId, -1)
+              })
+            }
+            onMoveDown={() =>
+              onUpdateLayout({
+                ...layout,
+                sectionOrder: stepItem(layout.sectionOrder, sectionId, 1)
+              })
+            }
+            onToggleVisibility={() => toggleWidgetVisibility(sectionId)}
+          >
+            {renderSectionBody(sectionId)}
+          </DraggableSection>
+        );
+      })}
+
       <ModalDialog
         open={addProductOpen}
         onClose={() => setAddProductOpen(false)}
@@ -1636,10 +1076,7 @@ export default function DashboardOverview({
       >
         <form onSubmit={handleCreateProduct} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div>
-            <label
-              htmlFor="new-prod-name"
-              style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 5 }}
-            >
+            <label htmlFor="new-prod-name" style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 5 }}>
               Product Name
             </label>
             <input
@@ -1650,36 +1087,20 @@ export default function DashboardOverview({
               value={newProdName}
               onChange={(e) => setNewProdName(e.target.value)}
               placeholder="e.g. Embroidered Khaddar Suit 3PC"
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: 9,
-                border: '1px solid var(--border-default)',
-                fontSize: 13
-              }}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 13 }}
             />
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
             <div>
-              <label
-                htmlFor="new-prod-cat"
-                style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 5 }}
-              >
+              <label htmlFor="new-prod-cat" style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 5 }}>
                 Category
               </label>
               <select
                 id="new-prod-cat"
                 value={newProdCategory}
                 onChange={(e) => setNewProdCategory(e.target.value)}
-                style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  borderRadius: 9,
-                  border: '1px solid var(--border-default)',
-                  fontSize: 13,
-                  background: '#FFFFFF'
-                }}
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 13, background: '#FFFFFF' }}
               >
                 <option value="Apparel & Store">Apparel &amp; Store</option>
                 <option value="Men">Men</option>
@@ -1690,10 +1111,7 @@ export default function DashboardOverview({
             </div>
 
             <div>
-              <label
-                htmlFor="new-prod-price"
-                style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 5 }}
-              >
+              <label htmlFor="new-prod-price" style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 5 }}>
                 Unit Price ({currency})
               </label>
               <input
@@ -1705,22 +1123,13 @@ export default function DashboardOverview({
                 value={newProdPrice}
                 onChange={(e) => setNewProdPrice(e.target.value)}
                 placeholder="4990"
-                style={{
-                  width: '100%',
-                  padding: '9px 12px',
-                  borderRadius: 9,
-                  border: '1px solid var(--border-default)',
-                  fontSize: 13
-                }}
+                style={{ width: '100%', padding: '9px 12px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 13 }}
               />
             </div>
           </div>
 
           <div>
-            <label
-              htmlFor="new-prod-stock"
-              style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 5 }}
-            >
+            <label htmlFor="new-prod-stock" style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 5 }}>
               Initial Stock Count
             </label>
             <input
@@ -1731,22 +1140,12 @@ export default function DashboardOverview({
               value={newProdStock}
               onChange={(e) => setNewProdStock(e.target.value)}
               placeholder="150"
-              style={{
-                width: '100%',
-                padding: '9px 12px',
-                borderRadius: 9,
-                border: '1px solid var(--border-default)',
-                fontSize: 13
-              }}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 13 }}
             />
           </div>
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 6 }}>
-            <button
-              type="button"
-              className="btn-outline"
-              onClick={() => setAddProductOpen(false)}
-            >
+            <button type="button" className="btn-outline" onClick={() => setAddProductOpen(false)}>
               Cancel
             </button>
             <button type="submit" className="btn-emerald">

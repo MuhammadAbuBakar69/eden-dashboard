@@ -9,7 +9,7 @@ import {
   Tooltip,
   CartesianGrid
 } from 'recharts';
-import { formatCurrency } from '../services/shopifyService';
+import { formatCurrency, normalizePKCity } from '../services/shopifyService';
 
 export function GoalsTargetView({ summary, currency }) {
   const rev = Number(summary.net_revenue || 0) || 12840;
@@ -101,7 +101,7 @@ export function SalesPerformanceView({ analyticsData, orders, currency }) {
   const cityCounts = React.useMemo(() => {
     const map = {};
     orders.forEach((o) => {
-      const c = (o.customer_city || 'Other').trim();
+      const c = normalizePKCity(o.customer_city || o.shipping_address?.city);
       if (!map[c]) map[c] = { city: c, orders: 0, sales: 0 };
       map[c].orders += 1;
       map[c].sales += Number(o.total_price || 0);
