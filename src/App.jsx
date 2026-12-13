@@ -28,6 +28,8 @@ import {
   FALLBACK_CUSTOMERS,
   FALLBACK_ORDERS,
   FALLBACK_PRODUCTS,
+  SUPABASE_ANON_KEY,
+  SUPABASE_URL,
   getOrderFinancials,
   getSupabaseClient
 } from './services/shopifyService';
@@ -55,11 +57,15 @@ export default function App() {
     [users, activeUserId]
   );
 
-  // Branding, Layout, API Config & Preferences
+  // Branding, Layout, API Config & Preferences (connected to SUPABASE_URL & SUPABASE_ANON_KEY)
   const [brand, setBrand] = useState(() => loadBrandConfig());
   const [layout, setLayout] = useState(() => loadDashboardLayout());
   const [currency, setCurrency] = useState(() => loadCurrency());
-  const [apiConfig, setApiConfig] = useState(() => loadApiConfig());
+  const [apiConfig, setApiConfig] = useState(() => ({
+    ...loadApiConfig(),
+    supabaseUrl: loadApiConfig().supabaseUrl || SUPABASE_URL,
+    supabaseAnonKey: loadApiConfig().supabaseAnonKey || SUPABASE_ANON_KEY
+  }));
 
   // Navigation & UI
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -165,39 +171,25 @@ export default function App() {
         const itemsTable = apiConfig.itemsTable || 'shopify_order_items';
         const customersTable = apiConfig.customersTable || 'shopify_customers';
 
-        // Today & Yesterday ISO bounds for real daily comparisons
-        const now = new Date();
-        const todayIso = now.toISOString().split('T')[0];
-        const yest = new Date(now);
-        yest.setDate(yest.getDate() - 1);
-        const yestIso = yest.toISOString().split('T')[0];
+        // 1. Fetch exact counts + optional filtered summary RPC (skip heavy full-table RPC on silent polls)
+        const countPromises = [
+          client.from(ordersTable).select('id', { count: 'exact', head: true }),
+          client.from(customersTable).select('customer_key', { count: 'exact', head: true })
+        ];
+        if (!silent || pStart || pEnd) {
+          countPromises.push(client.rpc(summaryRpc, { p_start_date: pStart, p_end_date: pEnd }));
+        }
 
-        const [mainRpc, todayRpc, yestRpc] = await Promise.all([
-          client.rpc(summaryRpc, { p_start_date: pStart, p_end_date: pEnd }),
-          client.rpc(summaryRpc, {
-            p_start_date: `${todayIso}T00:00:00Z`,
-            p_end_date: `${todayIso}T23:59:59Z`
-          }),
-          client.rpc(summaryRpc, {
-            p_start_date: `${yestIso}T00:00:00Z`,
-            p_end_date: `${yestIso}T23:59:59Z`
-          })
-        ]);
+        const [ordersCountRes, custCountRes, mainRpc] = await Promise.all(countPromises);
 
         let gotSummary = false;
-        if (!mainRpc.error && mainRpc.data && mainRpc.data.length > 0) {
+        if (mainRpc && !mainRpc.error && mainRpc.data && mainRpc.data.length > 0) {
           setSummary(mainRpc.data[0]);
           gotSummary = true;
           setIsLiveSynced(true);
         }
-        if (!todayRpc.error && todayRpc.data && todayRpc.data.length > 0) {
-          setTodaySummary(todayRpc.data[0]);
-        }
-        if (!yestRpc.error && yestRpc.data && yestRpc.data.length > 0) {
-          setYesterdaySummary(yestRpc.data[0]);
-        }
 
-        // Fetch Latest 1000 Orders sorted by id DESC
+        // 2. Fetch Latest 1000 Orders sorted by id DESC
         let sampleQuery = client
           .from(ordersTable)
           .select(
@@ -218,6 +210,41 @@ export default function App() {
         if (Array.isArray(sampleRows) && sampleRows.length > 0) {
           setOrders(sampleRows);
           setIsLiveSynced(true);
+
+          // Compute real Today & Yesterday summaries locally in Pakistan time (Asia/Karachi)
+          const pkDateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' });
+          const now = new Date();
+          const todayKey = pkDateFmt.format(now);
+          const yestDate = new Date(now);
+          yestDate.setDate(yestDate.getDate() - 1);
+          const yestKey = pkDateFmt.format(yestDate);
+
+          const calcBucket = (rows) => {
+            let rev = 0;
+            const custSet = new Set();
+            rows.forEach((r) => {
+              if (r.financial_status !== 'cancelled' && r.financial_status !== 'voided') {
+                rev += Number(r.total_price || 0);
+              }
+              const ck = r.customer_phone || r.customer_email || r.customer_name;
+              if (ck) custSet.add(ck);
+            });
+            return {
+              net_revenue: rev,
+              total_orders: rows.length,
+              total_customers: custSet.size
+            };
+          };
+
+          const todayRows = sampleRows.filter(
+            (r) => r.created_at && pkDateFmt.format(new Date(r.created_at)) === todayKey
+          );
+          const yestRows = sampleRows.filter(
+            (r) => r.created_at && pkDateFmt.format(new Date(r.created_at)) === yestKey
+          );
+
+          setTodaySummary(calcBucket(todayRows));
+          setYesterdaySummary(calcBucket(yestRows));
 
           if (!gotSummary) {
             let netRev = 0;
@@ -243,7 +270,8 @@ export default function App() {
             });
             setSummary((prev) => ({
               ...prev,
-              total_orders: sampleRows.length,
+              total_orders: ordersCountRes.count ?? sampleRows.length,
+              total_customers: custCountRes.count ?? prev.total_customers ?? 0,
               net_revenue: netRev,
               cod_orders: codCount,
               cod_revenue: codRev,

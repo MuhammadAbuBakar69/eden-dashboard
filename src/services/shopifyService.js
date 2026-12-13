@@ -27,20 +27,24 @@ export async function testSupabaseConnection() {
   const cfg = loadApiConfig();
   const client = getSupabaseClient();
   const started = performance.now();
-  const { data, error } = await client.rpc(cfg.summaryRpc || 'get_dashboard_summary', {
-    p_start_date: null,
-    p_end_date: null
-  });
+
+  const [ordersRes, custRes] = await Promise.all([
+    client.from(cfg.ordersTable || 'shopify_orders').select('id', { count: 'exact', head: true }),
+    client
+      .from(cfg.customersTable || 'shopify_customers')
+      .select('customer_key', { count: 'exact', head: true })
+  ]);
+
   const latencyMs = Math.round(performance.now() - started);
-  if (error) {
-    return { ok: false, latencyMs, message: error.message };
+  const err = ordersRes.error || custRes.error;
+  if (err) {
+    return { ok: false, latencyMs, message: err.message };
   }
-  const row = Array.isArray(data) ? data[0] : data;
   return {
     ok: true,
     latencyMs,
-    totalOrders: row?.total_orders ?? 0,
-    totalCustomers: row?.total_customers ?? 0
+    totalOrders: ordersRes.count ?? 0,
+    totalCustomers: custRes.count ?? 0
   };
 }
 
