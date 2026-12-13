@@ -13,14 +13,17 @@ import {
 import { hasPermission } from '../data/rbac';
 import {
   formatCurrency,
+  formatPKDate,
   getOrderFinancials,
-  searchOrdersInSupabase
+  searchOrdersInSupabase,
+  toPKDateISO
 } from '../services/shopifyService';
 import ModalDialog from './ModalDialog';
 
 export default function OrdersView({
   orders,
-  totalOrdersCount,
+  storeTotalOrders,
+  filteredTotalOrders,
   currentUser,
   currency,
   globalSearch,
@@ -30,6 +33,8 @@ export default function OrdersView({
   onApplyDatePreset,
   onSetStartDate,
   onSetEndDate,
+  onLoadMoreOrders,
+  loadingOrders,
   onUpdateOrderStatus,
   onExportOrders
 }) {
@@ -67,9 +72,17 @@ export default function OrdersView({
   const filteredOrders = useMemo(() => {
     const q = (search || globalSearch || '').trim().toLowerCase();
     return activeSource.filter((o) => {
+      // Strict Pakistan Standard Time date guard so out-of-range dates never leak
+      if (startDate || endDate) {
+        const orderPK = o.created_at ? toPKDateISO(o.created_at) : '';
+        if (startDate && (!orderPK || orderPK < startDate)) return false;
+        if (endDate && (!orderPK || orderPK > endDate)) return false;
+      }
+
       if (q) {
+        const cleanQ = q.replace(/^#/, '');
         const match =
-          String(o.order_number || '').toLowerCase().includes(q) ||
+          String(o.order_number || '').toLowerCase().includes(cleanQ) ||
           (o.customer_name || '').toLowerCase().includes(q) ||
           (o.customer_phone || '').toLowerCase().includes(q) ||
           (o.products_summary || '').toLowerCase().includes(q) ||
@@ -88,7 +101,7 @@ export default function OrdersView({
       if (fulfillmentFilter && (o.fulfillment_status || 'unfulfilled') !== fulfillmentFilter) return false;
       return true;
     });
-  }, [activeSource, search, globalSearch, provinceFilter, cityFilter, paymentFilter, fulfillmentFilter]);
+  }, [activeSource, startDate, endDate, search, globalSearch, provinceFilter, cityFilter, paymentFilter, fulfillmentFilter]);
 
   const paginatedOrders = useMemo(() => {
     const start = page * PAGE_SIZE;
@@ -137,6 +150,10 @@ export default function OrdersView({
     return 'status-pill--warning';
   };
 
+  const totalStoreCount = Number(storeTotalOrders || orders.length);
+  const matchingCount = Number(filteredTotalOrders || filteredOrders.length);
+  const isDateFiltered = Boolean(startDate || endDate);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       <div className="page-header">
@@ -144,8 +161,10 @@ export default function OrdersView({
           <h1 className="page-header__title">Orders Management</h1>
           <p className="page-header__subtitle">
             {remoteResults !== null
-              ? `Showing ${filteredOrders.length} live Supabase search matches across all ${Number(totalOrdersCount || orders.length).toLocaleString()} store orders`
-              : `Showing ${filteredOrders.length} of ${orders.length} latest loaded (${Number(totalOrdersCount || orders.length).toLocaleString()} total in Supabase)`}
+              ? `Showing ${filteredOrders.length} live Supabase search matches across ${totalStoreCount.toLocaleString()} store orders`
+              : isDateFiltered
+              ? `Showing ${filteredOrders.length} of ${matchingCount.toLocaleString()} matching orders (${startDate === endDate ? startDate : `${startDate || '...'} to ${endDate || '...'}`} PKT)`
+              : `Showing ${filteredOrders.length} of ${orders.length} latest loaded (${totalStoreCount.toLocaleString()} total in Supabase)`}
           </p>
         </div>
 
@@ -155,10 +174,10 @@ export default function OrdersView({
             className="btn-outline"
             onClick={handleSearchAllSupabase}
             disabled={searchingRemote}
-            title="Query all 30,000+ orders directly in Supabase"
+            title="Query matching orders directly in Supabase"
           >
             <Database size={14} />
-            {searchingRemote ? 'Searching Supabase...' : 'Search All Supabase Orders'}
+            {searchingRemote ? 'Searching...' : 'Search All Supabase Orders'}
           </button>
           {canExport && (
             <button type="button" className="btn-emerald" onClick={() => onExportOrders(filteredOrders)}>
@@ -190,6 +209,7 @@ export default function OrdersView({
               key={p.id}
               type="button"
               onClick={() => {
+                setRemoteResults(null);
                 onApplyDatePreset(p.id);
                 setPage(0);
               }}
@@ -225,7 +245,11 @@ export default function OrdersView({
             type="date"
             aria-label="Start date"
             value={startDate}
-            onChange={(e) => onSetStartDate(e.target.value)}
+            onChange={(e) => {
+              setRemoteResults(null);
+              onSetStartDate(e.target.value);
+              setPage(0);
+            }}
             style={{ border: 'none', fontSize: 12, color: 'var(--text-primary)', outline: 'none' }}
           />
           <span style={{ color: '#94A3B8', fontSize: 11.5 }}>to</span>
@@ -233,20 +257,24 @@ export default function OrdersView({
             type="date"
             aria-label="End date"
             value={endDate}
-            onChange={(e) => onSetEndDate(e.target.value)}
+            onChange={(e) => {
+              setRemoteResults(null);
+              onSetEndDate(e.target.value);
+              setPage(0);
+            }}
             style={{ border: 'none', fontSize: 12, color: 'var(--text-primary)', outline: 'none' }}
           />
         </div>
       </div>
 
       {/* Main Orders Surface Card */}
-      <div className="surface-card">
+      <div className="surface-card" style={{ padding: '16px 18px' }}>
         <div className="surface-card__header">
           <h2 className="surface-card__title" id="orders-table-heading">
             Order List
           </h2>
 
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7, alignItems: 'center' }}>
             <label
               style={{
                 display: 'flex',
@@ -267,7 +295,10 @@ export default function OrdersView({
                   setSearch(e.target.value);
                   setPage(0);
                 }}
-                style={{ border: 'none', background: 'transparent', outline: 'none', fontSize: 12.5, width: 165 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') handleSearchAllSupabase();
+                }}
+                style={{ border: 'none', background: 'transparent', outline: 'none', fontSize: 12.5, width: 160 }}
               />
             </label>
 
@@ -278,7 +309,7 @@ export default function OrdersView({
                 setProvinceFilter(e.target.value);
                 setPage(0);
               }}
-              style={{ padding: '7px 10px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12.5, background: '#FFFFFF' }}
+              style={{ padding: '7px 9px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12, background: '#FFFFFF' }}
             >
               <option value="">All Provinces</option>
               <option value="Punjab">Punjab</option>
@@ -295,7 +326,7 @@ export default function OrdersView({
                 setCityFilter(e.target.value);
                 setPage(0);
               }}
-              style={{ padding: '7px 10px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12.5, background: '#FFFFFF' }}
+              style={{ padding: '7px 9px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12, background: '#FFFFFF', maxWidth: 145 }}
             >
               <option value="">All Cities</option>
               {uniqueCities.map((c) => (
@@ -312,7 +343,7 @@ export default function OrdersView({
                 setPaymentFilter(e.target.value);
                 setPage(0);
               }}
-              style={{ padding: '7px 10px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12.5, background: '#FFFFFF' }}
+              style={{ padding: '7px 9px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12, background: '#FFFFFF' }}
             >
               <option value="">All Payments</option>
               <option value="COD">COD (Pending)</option>
@@ -326,7 +357,7 @@ export default function OrdersView({
                 setFulfillmentFilter(e.target.value);
                 setPage(0);
               }}
-              style={{ padding: '7px 10px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12.5, background: '#FFFFFF' }}
+              style={{ padding: '7px 9px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12, background: '#FFFFFF' }}
             >
               <option value="">All Delivery</option>
               <option value="fulfilled">Fulfilled</option>
@@ -337,28 +368,26 @@ export default function OrdersView({
               type="button"
               onClick={resetFilters}
               className="btn-outline"
-              style={{ color: '#DC2626', borderColor: '#FECACA', background: '#FEF2F2' }}
+              style={{ color: '#DC2626', borderColor: '#FECACA', background: '#FEF2F2', padding: '6px 10px', fontSize: 12 }}
             >
-              <RotateCcw size={13} /> Reset
+              <RotateCcw size={12} /> Reset
             </button>
           </div>
         </div>
 
         <div className="table-wrapper" tabIndex={0} role="region" aria-labelledby="orders-table-heading">
-          <table className="core-table">
+          <table className="core-table" style={{ fontSize: 12.5 }}>
             <thead>
               <tr>
-                <th>Order #</th>
-                <th>Date</th>
-                <th>Customer</th>
-                <th>City</th>
-                <th>Products</th>
-                {canViewFinancials && <th>Shipping</th>}
-                {canViewFinancials && <th>Discount</th>}
-                {canViewFinancials && <th>Total</th>}
-                <th>Payment</th>
-                <th>Delivery</th>
-                {canManageOrders && <th>Action</th>}
+                <th style={{ padding: '10px 10px' }}>Order #</th>
+                <th style={{ padding: '10px 10px' }}>Date (PKT)</th>
+                <th style={{ padding: '10px 10px' }}>Customer</th>
+                <th style={{ padding: '10px 10px' }}>City</th>
+                <th style={{ padding: '10px 10px' }}>Products</th>
+                {canViewFinancials && <th style={{ padding: '10px 10px' }}>Total</th>}
+                <th style={{ padding: '10px 10px' }}>Payment</th>
+                <th style={{ padding: '10px 10px' }}>Delivery</th>
+                {canManageOrders && <th style={{ padding: '10px 10px' }}>Action</th>}
               </tr>
             </thead>
             <tbody>
@@ -371,61 +400,63 @@ export default function OrdersView({
                     onClick={() => setSelectedOrder(order)}
                     style={{ cursor: 'pointer' }}
                   >
-                    <td style={{ fontWeight: 700, color: 'var(--emerald)' }}>#{order.order_number}</td>
-                    <td style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
-                      {order.created_at
-                        ? new Date(order.created_at).toLocaleDateString('en-US', {
-                            day: '2-digit',
-                            month: 'short',
-                            year: 'numeric'
-                          })
-                        : '—'}
+                    <td style={{ padding: '10px 10px', fontWeight: 700, color: 'var(--emerald)', whiteSpace: 'nowrap' }}>
+                      #{order.order_number}
                     </td>
-                    <td>
-                      <div style={{ fontWeight: 600 }}>{order.customer_name}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
+                    <td style={{ padding: '10px 10px', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      {formatPKDate(order.created_at)}
+                    </td>
+                    <td style={{ padding: '10px 10px', maxWidth: 145 }}>
+                      <div style={{ fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {order.customer_name}
+                      </div>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                         {order.customer_phone || 'No phone'}
                       </div>
                     </td>
-                    <td style={{ fontWeight: 500 }}>{order.customer_city || '—'}</td>
+                    <td style={{ padding: '10px 10px', fontWeight: 500, whiteSpace: 'nowrap', maxWidth: 105, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {order.customer_city || '—'}
+                    </td>
                     <td
                       style={{
-                        maxWidth: 220,
+                        padding: '10px 10px',
+                        maxWidth: 175,
                         whiteSpace: 'nowrap',
                         overflow: 'hidden',
                         textOverflow: 'ellipsis',
                         color: 'var(--text-secondary)'
                       }}
+                      title={order.products_summary || ''}
                     >
                       {order.products_summary || 'View items'}
                     </td>
                     {canViewFinancials && (
-                      <td>{fin.shipping > 0 ? formatCurrency(fin.shipping, currency) : 'Free'}</td>
-                    )}
-                    {canViewFinancials && (
-                      <td style={{ color: fin.discount > 0 ? '#DC2626' : '#94A3B8' }}>
-                        {fin.discount > 0 ? `-${formatCurrency(fin.discount, currency)}` : '—'}
+                      <td style={{ padding: '10px 10px', fontWeight: 700, whiteSpace: 'nowrap' }}>
+                        <div>{formatCurrency(fin.total, currency)}</div>
+                        {(fin.shipping > 0 || fin.discount > 0) && (
+                          <div style={{ fontSize: 10.5, fontWeight: 500, color: 'var(--text-muted)' }}>
+                            {fin.shipping > 0 ? `Ship ${formatCurrency(fin.shipping, currency)}` : ''}
+                            {fin.discount > 0 ? ` · -${formatCurrency(fin.discount, currency)}` : ''}
+                          </div>
+                        )}
                       </td>
                     )}
-                    {canViewFinancials && (
-                      <td style={{ fontWeight: 700 }}>{formatCurrency(fin.total, currency)}</td>
-                    )}
-                    <td>
+                    <td style={{ padding: '10px 10px' }}>
                       <span className={`status-pill ${badgeClass(order.financial_status)}`}>
                         {order.financial_status === 'pending' ? 'COD' : order.financial_status}
                       </span>
                     </td>
-                    <td>
+                    <td style={{ padding: '10px 10px' }}>
                       <span className={`status-pill ${badgeClass(order.fulfillment_status)}`}>
                         {order.fulfillment_status || 'unfulfilled'}
                       </span>
                     </td>
                     {canManageOrders && (
-                      <td onClick={(e) => e.stopPropagation()}>
+                      <td style={{ padding: '10px 10px' }} onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           className="btn-outline"
-                          style={{ padding: '4px 9px', fontSize: 11.5 }}
+                          style={{ padding: '4px 8px', fontSize: 11 }}
                           onClick={() =>
                             onUpdateOrderStatus(order.id, {
                               fulfillment_status: isFulfilled ? 'unfulfilled' : 'fulfilled'
@@ -434,11 +465,11 @@ export default function OrdersView({
                         >
                           {isFulfilled ? (
                             <>
-                              <Clock size={12} /> Mark Pending
+                              <Clock size={11} /> Pending
                             </>
                           ) : (
                             <>
-                              <CheckCircle2 size={12} color="#0A8754" /> Fulfill
+                              <CheckCircle2 size={11} color="#0A8754" /> Fulfill
                             </>
                           )}
                         </button>
@@ -451,10 +482,10 @@ export default function OrdersView({
               {paginatedOrders.length === 0 && (
                 <tr>
                   <td
-                    colSpan={canViewFinancials ? 11 : 8}
+                    colSpan={canViewFinancials ? 9 : 8}
                     style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}
                   >
-                    No orders match your current filters.
+                    {loadingOrders ? 'Loading orders...' : 'No orders match your current filters.'}
                   </td>
                 </tr>
               )}
@@ -466,8 +497,10 @@ export default function OrdersView({
         <div
           style={{
             display: 'flex',
+            flexWrap: 'wrap',
             justifyContent: 'space-between',
             alignItems: 'center',
+            gap: 10,
             marginTop: 14,
             paddingTop: 12,
             borderTop: '1px solid #F1F5F9',
@@ -478,9 +511,20 @@ export default function OrdersView({
           <div>
             Showing <strong>{filteredOrders.length === 0 ? 0 : page * PAGE_SIZE + 1}</strong> to{' '}
             <strong>{Math.min((page + 1) * PAGE_SIZE, filteredOrders.length)}</strong> of{' '}
-            <strong>{filteredOrders.length}</strong> orders
+            <strong>{filteredOrders.length}</strong> loaded orders
           </div>
-          <div style={{ display: 'flex', gap: 6 }}>
+
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {remoteResults === null && orders.length < matchingCount && (
+              <button
+                type="button"
+                className="btn-outline"
+                disabled={loadingOrders}
+                onClick={onLoadMoreOrders}
+              >
+                {loadingOrders ? 'Loading...' : `Load +1,000 More (${(matchingCount - orders.length).toLocaleString()} remaining)`}
+              </button>
+            )}
             <button
               type="button"
               className="btn-outline"
@@ -509,7 +553,7 @@ export default function OrdersView({
         title={selectedOrder ? `Order #${selectedOrder.order_number}` : 'Order'}
         subtitle={
           selectedOrder?.created_at
-            ? new Date(selectedOrder.created_at).toLocaleString()
+            ? `${new Date(selectedOrder.created_at).toLocaleString('en-US', { timeZone: 'Asia/Karachi' })} PKT`
             : undefined
         }
         badge={
@@ -556,7 +600,21 @@ export default function OrdersView({
               )}
 
               {canManageOrders && (
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
+                  <button
+                    type="button"
+                    className="btn-outline"
+                    onClick={() => {
+                      const nextPay =
+                        selectedOrder.financial_status === 'paid' ? 'pending' : 'paid';
+                      onUpdateOrderStatus(selectedOrder.id, { financial_status: nextPay });
+                      setSelectedOrder({ ...selectedOrder, financial_status: nextPay });
+                    }}
+                  >
+                    {selectedOrder.financial_status === 'paid'
+                      ? 'Mark COD Pending'
+                      : 'Mark Payment Paid'}
+                  </button>
                   <button
                     type="button"
                     className="btn-emerald"

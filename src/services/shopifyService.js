@@ -51,8 +51,34 @@ export async function testSupabaseConnection() {
 const ORDER_COLUMNS =
   'id, order_number, total_price, currency, financial_status, fulfillment_status, customer_name, customer_email, customer_phone, customer_city, full_address, products_summary, line_items, shipping_address, created_at';
 
+const PKT_TZ = 'Asia/Karachi';
+
 /**
- * Server-side search across all 30,000+ orders in Supabase.
+ * Returns YYYY-MM-DD in Pakistan Standard Time (Asia/Karachi, UTC+05:00).
+ */
+export function toPKDateISO(dateInput = new Date()) {
+  const d = dateInput instanceof Date ? dateInput : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '';
+  return new Intl.DateTimeFormat('en-CA', { timeZone: PKT_TZ }).format(d);
+}
+
+/**
+ * Formats an ISO timestamp in Pakistan Standard Time.
+ */
+export function formatPKDate(isoString) {
+  if (!isoString) return '—';
+  const d = new Date(isoString);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-US', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    timeZone: PKT_TZ
+  });
+}
+
+/**
+ * Server-side search across orders in Supabase without unindexed full-table timeouts.
  */
 export async function searchOrdersInSupabase({
   query = '',
@@ -78,9 +104,9 @@ export async function searchOrdersInSupabase({
   if (cleanQ) {
     const safeQ = cleanQ.replace(/[,()]/g, ' ');
     if (/^\d{4,}$/.test(safeQ)) {
-      req = req.or(
-        `order_number.eq.${safeQ},customer_phone.ilike.%${safeQ}%,customer_name.ilike.%${safeQ}%`
-      );
+      // Check phone first; for order_number bound to last 90 days to prevent full-table scan timeout
+      const d90 = new Date(Date.now() - 90 * 86400000).toISOString();
+      req = req.gte('created_at', d90).or(`order_number.eq.${safeQ},customer_phone.ilike.%${safeQ}%`);
     } else {
       req = req.or(
         `customer_name.ilike.%${safeQ}%,customer_phone.ilike.%${safeQ}%,customer_city.ilike.%${safeQ}%,products_summary.ilike.%${safeQ}%`
@@ -103,10 +129,10 @@ export async function searchOrdersInSupabase({
     req = req.eq('fulfillment_status', fulfillment);
   }
   if (startDate) {
-    req = req.gte('created_at', `${startDate}T00:00:00Z`);
+    req = req.gte('created_at', `${startDate}T00:00:00+05:00`);
   }
   if (endDate) {
-    req = req.lte('created_at', `${endDate}T23:59:59Z`);
+    req = req.lte('created_at', `${endDate}T23:59:59+05:00`);
   }
 
   const { data, error } = await req;
@@ -116,45 +142,68 @@ export async function searchOrdersInSupabase({
 
 /**
  * Fast, timeout-free dashboard loader combining exact indexed table counts
- * with the latest 2,000 orders, 1,000 line items, and top 100 customers.
+ * with PKT (+05:00) date filtering and paginated order fetches.
  */
-export async function fetchProductionStoreData({ startDate = '', endDate = '', apiConfig } = {}) {
+export async function fetchProductionStoreData({
+  startDate = '',
+  endDate = '',
+  apiConfig,
+  maxOrders = 2000
+} = {}) {
   const cfg = apiConfig || loadApiConfig();
   const client = getSupabaseClient();
   const ordersTable = cfg.ordersTable || 'shopify_orders';
   const itemsTable = cfg.itemsTable || 'shopify_order_items';
   const customersTable = cfg.customersTable || 'shopify_customers';
 
-  const pStart = startDate ? `${startDate}T00:00:00Z` : null;
-  const pEnd = endDate ? `${endDate}T23:59:59Z` : null;
+  const pStart = startDate ? `${startDate}T00:00:00+05:00` : null;
+  const pEnd = endDate ? `${endDate}T23:59:59+05:00` : null;
 
-  const buildOrderRange = (from, to) => {
-    let q = client
-      .from(ordersTable)
-      .select(ORDER_COLUMNS)
-      .order('id', { ascending: false })
-      .range(from, to);
-    if (pStart) q = q.gte('created_at', pStart);
-    if (pEnd) q = q.lte('created_at', pEnd);
-    return q;
+  const applyBounds = (q) => {
+    let next = q;
+    if (pStart) next = next.gte('created_at', pStart);
+    if (pEnd) next = next.lte('created_at', pEnd);
+    return next;
   };
+
+  const buildOrderRange = (from, to) =>
+    applyBounds(
+      client
+        .from(ordersTable)
+        .select(ORDER_COLUMNS)
+        .order('id', { ascending: false })
+        .range(from, to)
+    );
+
+  const pageCount = Math.max(1, Math.ceil(maxOrders / 1000));
+  const rangePromises = [];
+  for (let i = 0; i < pageCount; i++) {
+    rangePromises.push(buildOrderRange(i * 1000, i * 1000 + 999));
+  }
 
   const [
     totalOrdersRes,
+    estOrdersRes,
+    filteredCountRes,
     paidOrdersRes,
     cancelledOrdersRes,
     totalCustomersRes,
-    page1Res,
-    page2Res,
     itemsRes,
-    customersRes
+    customersRes,
+    ...pageResults
   ] = await Promise.all([
     client.from(ordersTable).select('id', { count: 'exact', head: true }),
-    client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'paid'),
-    client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'cancelled'),
+    client.from(ordersTable).select('id', { count: 'estimated', head: true }),
+    pStart || pEnd
+      ? applyBounds(client.from(ordersTable).select('id', { count: 'exact', head: true }))
+      : Promise.resolve({ count: null }),
+    applyBounds(
+      client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'paid')
+    ),
+    applyBounds(
+      client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'cancelled')
+    ),
     client.from(customersTable).select('customer_key', { count: 'exact', head: true }),
-    buildOrderRange(0, 999),
-    buildOrderRange(1000, 1999),
     client
       .from(itemsTable)
       .select('product_id, product_name, variant_name, quantity, price, total_price')
@@ -164,15 +213,21 @@ export async function fetchProductionStoreData({ startDate = '', endDate = '', a
       .from(customersTable)
       .select('*')
       .order('total_spent', { ascending: false })
-      .limit(100)
+      .limit(100),
+    ...rangePromises
   ]);
 
-  if (page1Res.error) throw page1Res.error;
+  if (pageResults[0]?.error) throw pageResults[0].error;
 
-  const combinedOrders = [...(page1Res.data || []), ...(page2Res.data || [])];
+  const combinedOrders = pageResults.flatMap((res) => res.data || []);
+  const resolvedStoreTotal = totalOrdersRes.count ?? estOrdersRes.count ?? combinedOrders.length;
 
   return {
-    totalOrdersCount: totalOrdersRes.count ?? combinedOrders.length,
+    storeTotalOrdersCount: resolvedStoreTotal,
+    filteredTotalOrdersCount:
+      pStart || pEnd
+        ? filteredCountRes.count ?? combinedOrders.length
+        : resolvedStoreTotal,
     paidOrdersCount: paidOrdersRes.count ?? 0,
     cancelledOrdersCount: cancelledOrdersRes.count ?? 0,
     totalCustomersCount: totalCustomersRes.count ?? 0,

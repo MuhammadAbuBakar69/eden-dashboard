@@ -197,6 +197,21 @@ export function SettingsView({
                 style={{ width: '100%', padding: '8px 11px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12.5 }}
               />
             </div>
+
+            <div>
+              <label htmlFor="cfg-update-url" style={{ display: 'block', fontSize: 12, fontWeight: 600, marginBottom: 4 }}>
+                Order Update API URL (Optional)
+              </label>
+              <input
+                id="cfg-update-url"
+                type="url"
+                disabled={!isAdmin}
+                value={cfgForm.updateApiUrl || ''}
+                onChange={(e) => setCfgForm({ ...cfgForm, updateApiUrl: e.target.value })}
+                placeholder="https://.../functions/v1/update-order"
+                style={{ width: '100%', padding: '8px 11px', borderRadius: 9, border: '1px solid var(--border-default)', fontSize: 12.5 }}
+              />
+            </div>
           </div>
 
           {isAdmin && (

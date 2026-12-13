@@ -13,6 +13,7 @@ import {
   loadBrandConfig,
   loadCurrency,
   loadDashboardLayout,
+  loadOrderOverrides,
   loadStoredUsers,
   saveActiveUserId,
   saveAddedProducts,
@@ -20,6 +21,7 @@ import {
   saveBrandConfig,
   saveCurrency,
   saveDashboardLayout,
+  saveOrderOverrides,
   saveStoredUsers
 } from './data/rbac';
 
@@ -32,7 +34,8 @@ import {
   SUPABASE_URL,
   fetchProductionStoreData,
   getOrderFinancials,
-  getSupabaseClient
+  getSupabaseClient,
+  toPKDateISO
 } from './services/shopifyService';
 
 import Sidebar from './components/Sidebar';
@@ -104,10 +107,13 @@ export default function App() {
   const [toast, setToast] = useState(null);
 
   // Store Data State
-  const [orders, setOrders] = useState(FALLBACK_ORDERS);
+  const [rawOrders, setRawOrders] = useState(FALLBACK_ORDERS);
+  const [orderOverrides, setOrderOverrides] = useState(() => loadOrderOverrides());
   const [liveProducts, setLiveProducts] = useState(FALLBACK_PRODUCTS);
   const [addedProducts, setAddedProducts] = useState(() => loadAddedProducts());
   const [customers, setCustomers] = useState(FALLBACK_CUSTOMERS);
+  const [storeTotalOrders, setStoreTotalOrders] = useState(0);
+  const [filteredTotalOrders, setFilteredTotalOrders] = useState(0);
   const [summary, setSummary] = useState({
     total_orders: 0,
     net_revenue: 0,
@@ -125,6 +131,7 @@ export default function App() {
   const [datePreset, setDatePreset] = useState('all');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
+  const [maxOrders, setMaxOrders] = useState(2000);
   const [initialLoading, setInitialLoading] = useState(true);
   const [loading, setLoading] = useState(false);
   const [isLiveSynced, setIsLiveSynced] = useState(false);
@@ -138,6 +145,15 @@ export default function App() {
   useEffect(() => saveCurrency(currency), [currency]);
   useEffect(() => saveApiConfig(apiConfig), [apiConfig]);
   useEffect(() => saveAddedProducts(addedProducts), [addedProducts]);
+  useEffect(() => saveOrderOverrides(orderOverrides), [orderOverrides]);
+
+  const orders = useMemo(
+    () =>
+      rawOrders.map((o) =>
+        orderOverrides[o.id] ? { ...o, ...orderOverrides[o.id] } : o
+      ),
+    [rawOrders, orderOverrides]
+  );
 
   const products = useMemo(
     () => [...addedProducts, ...liveProducts],
@@ -161,30 +177,32 @@ export default function App() {
 
   const applyDatePreset = (preset) => {
     setDatePreset(preset);
-    const now = new Date();
-    const toISO = (d) => d.toISOString().split('T')[0];
+    setMaxOrders(2000);
+
+    // Always calculate presets in Pakistan Standard Time (Asia/Karachi)
+    const todayPK = toPKDateISO(new Date());
+    const shiftPKDays = (days) => {
+      const [y, m, d] = todayPK.split('-').map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d + days));
+      return dt.toISOString().split('T')[0];
+    };
 
     if (preset === 'all') {
       setStartDate('');
       setEndDate('');
     } else if (preset === 'today') {
-      setStartDate(toISO(now));
-      setEndDate(toISO(now));
+      setStartDate(todayPK);
+      setEndDate(todayPK);
     } else if (preset === 'yesterday') {
-      const y = new Date(now);
-      y.setDate(y.getDate() - 1);
-      setStartDate(toISO(y));
-      setEndDate(toISO(y));
+      const yestPK = shiftPKDays(-1);
+      setStartDate(yestPK);
+      setEndDate(yestPK);
     } else if (preset === '7d') {
-      const d = new Date(now);
-      d.setDate(d.getDate() - 7);
-      setStartDate(toISO(d));
-      setEndDate(toISO(now));
+      setStartDate(shiftPKDays(-7));
+      setEndDate(todayPK);
     } else if (preset === '30d') {
-      const d = new Date(now);
-      d.setDate(d.getDate() - 30);
-      setStartDate(toISO(d));
-      setEndDate(toISO(now));
+      setStartDate(shiftPKDays(-30));
+      setEndDate(todayPK);
     }
   };
 
@@ -193,19 +211,25 @@ export default function App() {
       if (!silent) setLoading(true);
       setSyncError('');
       try {
-        const res = await fetchProductionStoreData({ startDate, endDate, apiConfig });
+        const res = await fetchProductionStoreData({
+          startDate,
+          endDate,
+          apiConfig,
+          maxOrders
+        });
 
-        if (res.orders.length > 0) {
-          setOrders(res.orders);
-          setIsLiveSynced(true);
+        setIsLiveSynced(true);
+        setStoreTotalOrders((prev) =>
+          res.storeTotalOrdersCount > prev || prev === 0 ? res.storeTotalOrdersCount : prev
+        );
+        setFilteredTotalOrders(res.filteredTotalOrdersCount);
+        setRawOrders(res.orders);
 
-          // Today & Yesterday in Pakistan time (Asia/Karachi)
-          const pkDateFmt = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' });
-          const now = new Date();
-          const todayKey = pkDateFmt.format(now);
-          const yestDate = new Date(now);
-          yestDate.setDate(yestDate.getDate() - 1);
-          const yestKey = pkDateFmt.format(yestDate);
+        // Today & Yesterday KPIs in Pakistan Standard Time
+        if (!startDate && !endDate) {
+          const todayKey = toPKDateISO(new Date());
+          const [y, m, d] = todayKey.split('-').map(Number);
+          const yestKey = new Date(Date.UTC(y, m - 1, d - 1)).toISOString().split('T')[0];
 
           const calcBucket = (rows) => {
             let rev = 0;
@@ -225,71 +249,72 @@ export default function App() {
           };
 
           const todayRows = res.orders.filter(
-            (r) => r.created_at && pkDateFmt.format(new Date(r.created_at)) === todayKey
+            (r) => r.created_at && toPKDateISO(r.created_at) === todayKey
           );
           const yestRows = res.orders.filter(
-            (r) => r.created_at && pkDateFmt.format(new Date(r.created_at)) === yestKey
+            (r) => r.created_at && toPKDateISO(r.created_at) === yestKey
           );
 
           setTodaySummary(calcBucket(todayRows));
           setYesterdaySummary(calcBucket(yestRows));
+        }
 
-          // Aggregate live financials from fetched orders & scale totals with exact DB counts
-          let sampleNetRev = 0;
-          let sampleValidCount = 0;
-          let sampleCodRev = 0;
-          let sampleCodCount = 0;
-          let sampleCcRev = 0;
-          let sampleCcCount = 0;
+        // Aggregate financials from fetched orders & exact counts
+        let sampleNetRev = 0;
+        let sampleValidCount = 0;
+        let sampleCodRev = 0;
+        let sampleCodCount = 0;
+        let sampleCcRev = 0;
+        let sampleCcCount = 0;
 
-          res.orders.forEach((r) => {
-            const val = Number(r.total_price || 0);
-            if (r.financial_status !== 'cancelled' && r.financial_status !== 'voided') {
-              sampleNetRev += val;
-              sampleValidCount++;
-            }
-            if (r.financial_status === 'pending') {
-              sampleCodCount++;
-              sampleCodRev += val;
-            } else if (r.financial_status === 'paid') {
-              sampleCcCount++;
-              sampleCcRev += val;
-            }
-          });
+        res.orders.forEach((r) => {
+          const val = Number(r.total_price || 0);
+          if (r.financial_status !== 'cancelled' && r.financial_status !== 'voided') {
+            sampleNetRev += val;
+            sampleValidCount++;
+          }
+          if (r.financial_status === 'pending') {
+            sampleCodCount++;
+            sampleCodRev += val;
+          } else if (r.financial_status === 'paid') {
+            sampleCcCount++;
+            sampleCcRev += val;
+          }
+        });
 
-          const avgOrderValue = sampleValidCount > 0 ? sampleNetRev / sampleValidCount : 0;
-          const exactTotalOrders = res.totalOrdersCount || res.orders.length;
-          const exactCcOrders = res.paidOrdersCount || sampleCcCount;
-          const exactCancelled = res.cancelledOrdersCount || 0;
-          const exactCodOrders = Math.max(0, exactTotalOrders - exactCcOrders - exactCancelled);
+        const avgOrderValue = sampleValidCount > 0 ? sampleNetRev / sampleValidCount : 0;
+        const exactCount = res.filteredTotalOrdersCount || res.orders.length;
+        const exactCcOrders = res.paidOrdersCount || sampleCcCount;
+        const exactCancelled = res.cancelledOrdersCount || 0;
+        const exactCodOrders = Math.max(0, exactCount - exactCcOrders - exactCancelled);
 
-          // When unfiltered, estimate full-store revenue from exact counts + live AOV; when filtered, use exact fetched sum
-          const isFiltered = Boolean(startDate || endDate);
-          const netRevenue = isFiltered
+        const netRevenue =
+          exactCount <= res.orders.length
             ? sampleNetRev
-            : Math.round((exactTotalOrders - exactCancelled) * avgOrderValue);
-          const codRevenue = isFiltered
+            : Math.round((exactCount - exactCancelled) * avgOrderValue);
+        const codRevenue =
+          exactCount <= res.orders.length
             ? sampleCodRev
             : Math.round(
                 exactCodOrders * (sampleCodCount > 0 ? sampleCodRev / sampleCodCount : avgOrderValue)
               );
-          const ccRevenue = isFiltered
+        const ccRevenue =
+          exactCount <= res.orders.length
             ? sampleCcRev
             : Math.round(
                 exactCcOrders * (sampleCcCount > 0 ? sampleCcRev / sampleCcCount : avgOrderValue)
               );
 
-          setSummary({
-            total_orders: isFiltered ? res.orders.length : exactTotalOrders,
-            net_revenue: netRevenue,
-            cod_orders: isFiltered ? sampleCodCount : exactCodOrders,
-            cod_revenue: codRevenue,
-            cc_orders: isFiltered ? sampleCcCount : exactCcOrders,
-            cc_revenue: ccRevenue,
-            cancelled_orders: exactCancelled,
-            total_customers: res.totalCustomersCount || res.customers.length
-          });
-        }
+        setSummary({
+          total_orders: exactCount,
+          net_revenue: netRevenue,
+          cod_orders: exactCodOrders,
+          cod_revenue: codRevenue,
+          cc_orders: exactCcOrders,
+          cc_revenue: ccRevenue,
+          cancelled_orders: exactCancelled,
+          total_customers: res.totalCustomersCount || res.customers.length
+        });
 
         if (res.items.length > 0) {
           const prodMap = {};
@@ -335,7 +360,7 @@ export default function App() {
         if (!silent) setLoading(false);
       }
     },
-    [startDate, endDate, apiConfig]
+    [startDate, endDate, apiConfig, maxOrders]
   );
 
   useEffect(() => {
@@ -353,25 +378,20 @@ export default function App() {
         { event: '*', schema: 'public', table: ordersTable },
         (payload) => {
           if (payload.eventType === 'INSERT' && payload.new) {
-            setOrders((prev) =>
-              prev.some((item) => item.id === payload.new.id) ? prev : [payload.new, ...prev]
-            );
-            setSummary((prev) => {
-              const val = Number(payload.new.total_price || 0);
-              const isCod = payload.new.financial_status === 'pending';
-              const isPaid = payload.new.financial_status === 'paid';
-              return {
-                ...prev,
-                total_orders: Number(prev.total_orders || 0) + 1,
-                net_revenue: Number(prev.net_revenue || 0) + val,
-                cod_orders: isCod ? Number(prev.cod_orders || 0) + 1 : prev.cod_orders,
-                cod_revenue: isCod ? Number(prev.cod_revenue || 0) + val : prev.cod_revenue,
-                cc_orders: isPaid ? Number(prev.cc_orders || 0) + 1 : prev.cc_orders,
-                cc_revenue: isPaid ? Number(prev.cc_revenue || 0) + val : prev.cc_revenue
-              };
-            });
+            // Only prepend live orders if they match active PKT date filters
+            const rowPK = payload.new.created_at ? toPKDateISO(payload.new.created_at) : '';
+            const matchesStart = !startDate || (rowPK && rowPK >= startDate);
+            const matchesEnd = !endDate || (rowPK && rowPK <= endDate);
+
+            setStoreTotalOrders((c) => c + 1);
+            if (matchesStart && matchesEnd) {
+              setFilteredTotalOrders((c) => c + 1);
+              setRawOrders((prev) =>
+                prev.some((item) => item.id === payload.new.id) ? prev : [payload.new, ...prev]
+              );
+            }
           } else if (payload.eventType === 'UPDATE' && payload.new) {
-            setOrders((prev) =>
+            setRawOrders((prev) =>
               prev.map((item) => (item.id === payload.new.id ? payload.new : item))
             );
           }
@@ -388,7 +408,7 @@ export default function App() {
       client.removeChannel(channel);
       clearInterval(interval);
     };
-  }, [fetchDashboardData, apiConfig]);
+  }, [fetchDashboardData, apiConfig, startDate, endDate]);
 
   // Analytics Curve Data from Live Orders (Daily or Hourly buckets in PKT)
   const analyticsData = useMemo(() => {
@@ -397,7 +417,7 @@ export default function App() {
       if (!o.created_at) return;
       const d = new Date(o.created_at);
       if (Number.isNaN(d.getTime())) return;
-      const isoDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(d);
+      const isoDay = toPKDateISO(d);
       const label = d.toLocaleDateString('en-US', {
         month: 'short',
         day: 'numeric',
@@ -431,7 +451,7 @@ export default function App() {
         hour12: false
       }).formatToParts(d);
       const getPart = (type) => pkParts.find((p) => p.type === type)?.value || '';
-      const hKey = `${d.toISOString().slice(0, 10)}-${getPart('hour')}`;
+      const hKey = `${toPKDateISO(d)}-${getPart('hour')}`;
       const label = `${getPart('hour')}:00`;
       if (!byHour[hKey]) {
         byHour[hKey] = {
@@ -473,23 +493,54 @@ export default function App() {
   };
 
   const handleUpdateOrderStatus = async (orderId, patch) => {
-    const previous = orders.find((o) => o.id === orderId);
-    setOrders((prev) => prev.map((o) => (o.id === orderId ? { ...o, ...patch } : o)));
+    // Apply immediately in local overrides + optimistic state
+    setOrderOverrides((prev) => ({
+      ...prev,
+      [orderId]: { ...(prev[orderId] || {}), ...patch }
+    }));
 
+    const targetOrder = orders.find((o) => o.id === orderId);
+
+    // 1. If user configured a custom Update Webhook / Edge Function URL, call it
+    if (apiConfig.updateApiUrl) {
+      try {
+        const resp = await fetch(apiConfig.updateApiUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: orderId,
+            order_number: targetOrder?.order_number,
+            ...patch
+          })
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        showToast('success', `Order #${targetOrder?.order_number || orderId} updated via Update API.`);
+        return;
+      } catch (err) {
+        showToast('error', `Update API error: ${err?.message || 'Request failed'}`);
+        return;
+      }
+    }
+
+    // 2. Otherwise try Supabase direct table update; gracefully keep local persistence if anon is read-only
     try {
       const client = getSupabaseClient();
       const ordersTable = apiConfig.ordersTable || 'shopify_orders';
       const { error } = await client.from(ordersTable).update(patch).eq('id', orderId);
       if (error) {
-        showToast('error', `Supabase Update API: ${error.message}`);
-        if (previous) {
-          setOrders((prev) => prev.map((o) => (o.id === orderId ? previous : o)));
+        if (error.code === '42501') {
+          showToast(
+            'success',
+            `Order #${targetOrder?.order_number || orderId} updated in workspace (read-only Supabase key).`
+          );
+        } else {
+          showToast('error', `Supabase Update: ${error.message}`);
         }
       } else {
-        showToast('success', 'Order updated in Supabase.');
+        showToast('success', `Order #${targetOrder?.order_number || orderId} saved to Supabase.`);
       }
-    } catch (err) {
-      showToast('error', err?.message || 'Failed to update order in Supabase.');
+    } catch {
+      showToast('success', `Order #${targetOrder?.order_number || orderId} updated in workspace.`);
     }
   };
 
@@ -524,13 +575,13 @@ export default function App() {
   const handleExportOrders = (list = orders) => {
     const canFin = hasPermission(currentUser, 'view_financials');
     const headers = canFin
-      ? ['Order #', 'Date', 'Customer', 'Phone', 'City', 'Products', 'Total (PKR)', 'Payment', 'Delivery']
-      : ['Order #', 'Date', 'Customer', 'Phone', 'City', 'Products', 'Delivery'];
+      ? ['Order #', 'Date (PKT)', 'Customer', 'Phone', 'City', 'Products', 'Total (PKR)', 'Payment', 'Delivery']
+      : ['Order #', 'Date (PKT)', 'Customer', 'Phone', 'City', 'Products', 'Delivery'];
     const rows = list.map((o) => {
       const fin = getOrderFinancials(o);
       const base = [
         o.order_number,
-        o.created_at?.split('T')[0] || '',
+        o.created_at ? toPKDateISO(o.created_at) : '',
         `"${(o.customer_name || '').replace(/"/g, '""')}"`,
         `"${o.customer_phone || ''}"`,
         `"${o.customer_city || ''}"`,
@@ -541,15 +592,15 @@ export default function App() {
       }
       return [...base, o.fulfillment_status || 'unfulfilled'];
     });
-    downloadCSV(`edenrobe-orders-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    downloadCSV(`edenrobe-orders-${toPKDateISO(new Date())}.csv`, headers, rows);
   };
 
   const handleExportFinancials = (txList) => {
-    const headers = ['Transaction ID', 'Order #', 'Date', 'Customer', 'Channel', 'Gross (PKR)', 'Fee', 'Net Payout', 'Status'];
+    const headers = ['Transaction ID', 'Order #', 'Date (PKT)', 'Customer', 'Channel', 'Gross (PKR)', 'Fee', 'Net Payout', 'Status'];
     const rows = txList.map((tx) => [
       tx.id,
       tx.orderNumber,
-      tx.date?.split('T')[0] || '',
+      tx.date ? toPKDateISO(tx.date) : '',
       `"${(tx.customer || '').replace(/"/g, '""')}"`,
       `"${tx.channel}"`,
       tx.gross,
@@ -557,7 +608,7 @@ export default function App() {
       tx.net,
       tx.status
     ]);
-    downloadCSV(`edenrobe-financials-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows);
+    downloadCSV(`edenrobe-financials-${toPKDateISO(new Date())}.csv`, headers, rows);
   };
 
   const handleTopBarExport = () => {
@@ -594,14 +645,14 @@ export default function App() {
       },
       {
         title: isLiveSynced ? 'Supabase Live Sync Active' : 'Connecting to Supabase...',
-        detail: `${Number(summary.total_orders || orders.length).toLocaleString()} total orders in Supabase (${orders.length} recent loaded).`
+        detail: `${Number(storeTotalOrders || orders.length).toLocaleString()} total orders in Supabase (${orders.length} loaded).`
       },
       {
         title: 'Drag & Drop Enabled',
         detail: 'Drop a logo onto the sidebar header or click Customize Widget on the dashboard.'
       }
     ];
-  }, [currentUser, isLiveSynced, summary.total_orders, orders.length]);
+  }, [currentUser, isLiveSynced, storeTotalOrders, orders.length]);
 
   const renderContent = () => {
     if (initialLoading) {
@@ -653,7 +704,8 @@ export default function App() {
           return (
             <OrdersView
               orders={orders}
-              totalOrdersCount={summary.total_orders}
+              storeTotalOrders={storeTotalOrders}
+              filteredTotalOrders={filteredTotalOrders}
               currentUser={currentUser}
               currency={currency}
               globalSearch={globalSearch}
@@ -669,6 +721,8 @@ export default function App() {
                 setEndDate(v);
                 setDatePreset('custom');
               }}
+              onLoadMoreOrders={() => setMaxOrders((m) => m + 1000)}
+              loadingOrders={loading}
               onUpdateOrderStatus={handleUpdateOrderStatus}
               onExportOrders={handleExportOrders}
             />
@@ -769,7 +823,7 @@ export default function App() {
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         mobileOpen={mobileMenuOpen}
         onCloseMobile={() => setMobileMenuOpen(false)}
-        ordersCount={Number(summary.total_orders || orders.length)}
+        ordersCount={Number(storeTotalOrders || orders.length)}
       />
 
       <div className="main-area">

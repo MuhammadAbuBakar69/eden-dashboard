@@ -19,7 +19,7 @@ import {
   Tooltip,
   CartesianGrid
 } from 'recharts';
-import { formatCurrency, formatCount, getOrderFinancials } from '../services/shopifyService';
+import { formatCurrency, formatCount, formatPKDate, getOrderFinancials } from '../services/shopifyService';
 
 export default function FinanceView({
   summary,
@@ -322,8 +322,8 @@ export default function FinanceView({
                   <tr key={tx.id}>
                     <td style={{ fontWeight: 700, color: 'var(--indigo)' }}>{tx.id}</td>
                     <td style={{ fontWeight: 600 }}>#{tx.orderNumber}</td>
-                    <td style={{ color: 'var(--text-muted)' }}>
-                      {tx.date ? new Date(tx.date).toLocaleDateString() : '—'}
+                    <td style={{ color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                      {formatPKDate(tx.date)}
                     </td>
                     <td>{tx.customer}</td>
                     <td>{tx.channel}</td>

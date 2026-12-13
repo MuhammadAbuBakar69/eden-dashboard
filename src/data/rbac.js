@@ -213,11 +213,32 @@ export const DEFAULT_API_CONFIG = {
   supabaseUrl: ENV_URL,
   supabaseAnonKey: ENV_ANON_KEY,
   storeApiUrl: `${ENV_URL}/rest/v1`,
+  updateApiUrl: '',
   ordersTable: 'shopify_orders',
   itemsTable: 'shopify_order_items',
   customersTable: 'shopify_customers',
   summaryRpc: 'get_dashboard_summary'
 };
+
+const ORDER_OVERRIDES_KEY = 'edenrobe_order_overrides_v1';
+
+export function loadOrderOverrides() {
+  try {
+    const raw = localStorage.getItem(ORDER_OVERRIDES_KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // Ignore
+  }
+  return {};
+}
+
+export function saveOrderOverrides(map) {
+  try {
+    localStorage.setItem(ORDER_OVERRIDES_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore
+  }
+}
 
 export function loadApiConfig() {
   try {
