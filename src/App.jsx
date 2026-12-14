@@ -486,7 +486,7 @@ export default function App() {
     };
   }, [fetchDashboardData, apiConfig, startDate, endDate]);
 
-  // Analytics Curve Data from Live Orders (Daily or Hourly buckets in PKT)
+  // Analytics Curve Data from Live Orders (Revenue + Orders count in PKT)
   const analyticsData = useMemo(() => {
     const byDay = {};
     orders.forEach((o) => {
@@ -500,13 +500,13 @@ export default function App() {
         timeZone: 'Asia/Karachi'
       });
       if (!byDay[isoDay]) {
-        byDay[isoDay] = { key: isoDay, label, dateLabel: label, income: 0, expense: 0 };
+        byDay[isoDay] = { key: isoDay, label, dateLabel: label, revenue: 0, orders: 0 };
       }
       const val = Number(o.total_price || 0);
       if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
-        byDay[isoDay].income += val;
-        byDay[isoDay].expense += Math.round(val * 0.45);
+        byDay[isoDay].revenue += val;
       }
+      byDay[isoDay].orders += 1;
     });
 
     const dayEntries = Object.values(byDay).sort((a, b) => a.key.localeCompare(b.key));
@@ -534,15 +534,15 @@ export default function App() {
           key: hKey,
           label,
           dateLabel: `${getPart('month')} ${getPart('day')} · ${label}`,
-          income: 0,
-          expense: 0
+          revenue: 0,
+          orders: 0
         };
       }
       const val = Number(o.total_price || 0);
       if (o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
-        byHour[hKey].income += val;
-        byHour[hKey].expense += Math.round(val * 0.45);
+        byHour[hKey].revenue += val;
       }
+      byHour[hKey].orders += 1;
     });
 
     const hourEntries = Object.values(byHour).sort((a, b) => a.key.localeCompare(b.key));

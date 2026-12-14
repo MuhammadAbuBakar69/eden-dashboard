@@ -186,9 +186,9 @@ export default function FinanceView({
         <div className="surface-card">
           <div className="surface-card__header">
             <div>
-              <h2 className="surface-card__title">Income vs. Expense Cashflow</h2>
+              <h2 className="surface-card__title">Revenue vs. Orders Trend</h2>
               <p style={{ margin: '2px 0 0', fontSize: 12, color: 'var(--text-muted)' }}>
-                Monthly revenue inflows compared against operating &amp; fulfillment expenses
+                Store sales revenue compared against order volume over the selected period
               </p>
             </div>
           </div>
@@ -197,11 +197,11 @@ export default function FinanceView({
             <ResponsiveContainer>
               <AreaChart data={analyticsData} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                 <defs>
-                  <linearGradient id="finInc" x1="0" y1="0" x2="0" y2="1">
+                  <linearGradient id="finRev" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#0A8754" stopOpacity={0.22} />
                     <stop offset="95%" stopColor="#0A8754" stopOpacity={0} />
                   </linearGradient>
-                  <linearGradient id="finExp" x1="0" y1="0" x2="0" y2="1">
+                  <linearGradient id="finOrd" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#3B5BDB" stopOpacity={0.16} />
                     <stop offset="95%" stopColor="#3B5BDB" stopOpacity={0} />
                   </linearGradient>
@@ -209,21 +209,24 @@ export default function FinanceView({
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                 <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 11.5, fill: '#94A3B8' }} />
                 <YAxis
+                  yAxisId="rev"
                   axisLine={false}
                   tickLine={false}
                   tick={{ fontSize: 11, fill: '#94A3B8' }}
                   tickFormatter={(v) => formatCurrency(v, currency, true)}
                   width={65}
                 />
+                <YAxis yAxisId="ord" orientation="right" hide domain={[0, 'dataMax + 10']} />
                 <Tooltip
-                  formatter={(val, name) => [
-                    formatCurrency(val, currency),
-                    name === 'income' ? 'Income' : 'Expense'
-                  ]}
+                  formatter={(val, name) =>
+                    name === 'revenue'
+                      ? [formatCurrency(val, currency), 'Revenue']
+                      : [`${formatCount(val)} orders`, 'Orders']
+                  }
                   contentStyle={{ borderRadius: 10, border: '1px solid #E2E8F0', fontSize: 12 }}
                 />
-                <Area type="monotone" dataKey="income" stroke="#0A8754" strokeWidth={2.2} fill="url(#finInc)" />
-                <Area type="monotone" dataKey="expense" stroke="#3B5BDB" strokeWidth={2} fill="url(#finExp)" />
+                <Area yAxisId="rev" type="monotone" dataKey="revenue" stroke="#0A8754" strokeWidth={2.2} fill="url(#finRev)" />
+                <Area yAxisId="ord" type="monotone" dataKey="orders" stroke="#3B5BDB" strokeWidth={2} fill="url(#finOrd)" />
               </AreaChart>
             </ResponsiveContainer>
           </div>

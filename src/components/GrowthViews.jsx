@@ -140,8 +140,8 @@ export function SalesPerformanceView({ analyticsData, orders, currency }) {
                   tickFormatter={(v) => formatCurrency(v, currency, true)}
                   width={62}
                 />
-                <Tooltip formatter={(val) => [formatCurrency(val, currency), 'Income']} />
-                <Bar dataKey="income" fill="#0A8754" radius={[6, 6, 0, 0]} barSize={22} />
+                <Tooltip formatter={(val) => [formatCurrency(val, currency), 'Revenue']} />
+                <Bar dataKey="revenue" fill="#0A8754" radius={[6, 6, 0, 0]} barSize={22} />
               </BarChart>
             </ResponsiveContainer>
           </div>

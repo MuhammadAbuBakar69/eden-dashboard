@@ -518,17 +518,17 @@ export const FALLBACK_PRODUCTS = [
 ];
 
 export const FALLBACK_ANALYTICS_YEAR = [
-  { label: 'Jan', dateLabel: 'January 14', income: 215000, expense: 145000 },
-  { label: 'Feb', dateLabel: 'February 18', income: 198000, expense: 112000 },
-  { label: 'Mar', dateLabel: 'March 12', income: 132000, expense: 182000 },
-  { label: 'Apr', dateLabel: 'April 22', income: 295000, expense: 378000 },
-  { label: 'Jun', dateLabel: 'June 9', income: 545000, expense: 235000 },
-  { label: 'Jul', dateLabel: 'July 4', income: 523000, expense: 132000 },
-  { label: 'Aug', dateLabel: 'August 19', income: 175000, expense: 225000 },
-  { label: 'Sep', dateLabel: 'September 11', income: 148000, expense: 256000 },
-  { label: 'Oct', dateLabel: 'October 25', income: 215000, expense: 198000 },
-  { label: 'Nov', dateLabel: 'November 15', income: 342000, expense: 230000 },
-  { label: 'Dec', dateLabel: 'December 20', income: 268000, expense: 325000 }
+  { label: 'Jan', dateLabel: 'January 14', revenue: 215000, orders: 42 },
+  { label: 'Feb', dateLabel: 'February 18', revenue: 198000, orders: 38 },
+  { label: 'Mar', dateLabel: 'March 12', revenue: 132000, orders: 29 },
+  { label: 'Apr', dateLabel: 'April 22', revenue: 295000, orders: 56 },
+  { label: 'Jun', dateLabel: 'June 9', revenue: 545000, orders: 94 },
+  { label: 'Jul', dateLabel: 'July 4', revenue: 523000, orders: 88 },
+  { label: 'Aug', dateLabel: 'August 19', revenue: 175000, orders: 34 },
+  { label: 'Sep', dateLabel: 'September 11', revenue: 148000, orders: 31 },
+  { label: 'Oct', dateLabel: 'October 25', revenue: 215000, orders: 44 },
+  { label: 'Nov', dateLabel: 'November 15', revenue: 342000, orders: 67 },
+  { label: 'Dec', dateLabel: 'December 20', revenue: 268000, orders: 52 }
 ];
 
 export const FALLBACK_ORDERS = [

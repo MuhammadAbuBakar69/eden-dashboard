@@ -46,10 +46,11 @@ import ModalDialog from './ModalDialog';
 import DateFilterBar from './DateFilterBar';
 import DraggableSection from './DraggableSection';
 
-function AnalyticsTooltip({ active, payload, label, currency }) {
+function AnalyticsTooltip({ active, payload, label, currency, canViewFinancials }) {
   if (!active || !payload || !payload.length) return null;
   const point = payload[0]?.payload;
-  const incomeVal = point?.income ?? 0;
+  const revVal = point?.revenue ?? 0;
+  const ordVal = point?.orders ?? 0;
   return (
     <div
       style={{
@@ -58,13 +59,18 @@ function AnalyticsTooltip({ active, payload, label, currency }) {
         borderRadius: 10,
         padding: '9px 13px',
         boxShadow: '0 10px 24px rgba(15, 23, 42, 0.28)',
-        minWidth: 118
+        minWidth: 132
       }}
     >
-      <div style={{ fontSize: 14, fontWeight: 700, letterSpacing: '-0.01em' }}>
-        {formatCurrency(incomeVal, currency)}
+      {canViewFinancials && (
+        <div style={{ fontSize: 13.5, fontWeight: 700, letterSpacing: '-0.01em', color: '#34D399' }}>
+          {formatCurrency(revVal, currency)}
+        </div>
+      )}
+      <div style={{ fontSize: 12, fontWeight: 600, color: '#E2E8F0', marginTop: canViewFinancials ? 2 : 0 }}>
+        {formatCount(ordVal)} Orders
       </div>
-      <div style={{ fontSize: 11, color: '#CBD5E1', marginTop: 2 }}>
+      <div style={{ fontSize: 11, color: '#94A3B8', marginTop: 2 }}>
         {point?.dateLabel || label}
       </div>
     </div>
@@ -532,13 +538,15 @@ export default function DashboardOverview({
               <div>
                 <h2 className="surface-card__title">Orders Analytics</h2>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 14, marginTop: 6 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)', fontWeight: 500 }}>
-                    <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#0A8754' }} />
-                    Income
-                  </span>
+                  {canViewFinancials && (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)', fontWeight: 500 }}>
+                      <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#0A8754' }} />
+                      Revenue
+                    </span>
+                  )}
                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-secondary)', fontWeight: 500 }}>
                     <span style={{ width: 7, height: 7, borderRadius: '50%', background: '#2F4898' }} />
-                    Expense
+                    Orders
                   </span>
                 </div>
               </div>
@@ -569,26 +577,48 @@ export default function DashboardOverview({
               </div>
             </div>
 
-            {canViewFinancials ? (
+            {canViewFinancials || canViewOrders ? (
               <div style={{ width: '100%', height: 225 }}>
                 <ResponsiveContainer>
                   <AreaChart data={chartSeries} margin={{ top: 14, right: 10, left: 0, bottom: 0 }}>
                     <defs>
-                      <linearGradient id="coreIncomeGrad" x1="0" y1="0" x2="0" y2="1">
+                      <linearGradient id="coreRevGrad" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor="#0A8754" stopOpacity={0.18} />
                         <stop offset="100%" stopColor="#0A8754" stopOpacity={0} />
                       </linearGradient>
-                      <linearGradient id="coreExpenseGrad" x1="0" y1="0" x2="0" y2="1">
+                      <linearGradient id="coreOrdGrad" x1="0" y1="0" x2="0" y2="1">
                         <stop offset="0%" stopColor="#2F4898" stopOpacity={0.14} />
                         <stop offset="100%" stopColor="#2F4898" stopOpacity={0} />
                       </linearGradient>
                     </defs>
                     <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#F1F5F9" />
                     <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fontSize: 11.5, fill: '#94A3B8' }} dy={6} />
-                    <YAxis hide domain={[0, 'dataMax + 50000']} />
-                    <Tooltip content={<AnalyticsTooltip currency={currency} />} cursor={{ stroke: '#CBD5E1', strokeDasharray: '4 4' }} />
-                    <Area type="monotone" dataKey="expense" stroke="#2F4898" strokeWidth={1.75} fill="url(#coreExpenseGrad)" activeDot={{ r: 5, fill: '#2F4898', stroke: '#FFFFFF', strokeWidth: 2 }} />
-                    <Area type="monotone" dataKey="income" stroke="#0A8754" strokeWidth={2} fill="url(#coreIncomeGrad)" activeDot={{ r: 5.5, fill: '#0A8754', stroke: '#FFFFFF', strokeWidth: 2.5 }} />
+                    <YAxis yAxisId="rev" hide domain={[0, 'dataMax + 20000']} />
+                    <YAxis yAxisId="ord" orientation="right" hide domain={[0, 'dataMax + 10']} />
+                    <Tooltip
+                      content={<AnalyticsTooltip currency={currency} canViewFinancials={canViewFinancials} />}
+                      cursor={{ stroke: '#CBD5E1', strokeDasharray: '4 4' }}
+                    />
+                    <Area
+                      yAxisId="ord"
+                      type="monotone"
+                      dataKey="orders"
+                      stroke="#2F4898"
+                      strokeWidth={1.85}
+                      fill="url(#coreOrdGrad)"
+                      activeDot={{ r: 5, fill: '#2F4898', stroke: '#FFFFFF', strokeWidth: 2 }}
+                    />
+                    {canViewFinancials && (
+                      <Area
+                        yAxisId="rev"
+                        type="monotone"
+                        dataKey="revenue"
+                        stroke="#0A8754"
+                        strokeWidth={2.1}
+                        fill="url(#coreRevGrad)"
+                        activeDot={{ r: 5.5, fill: '#0A8754', stroke: '#FFFFFF', strokeWidth: 2.5 }}
+                      />
+                    )}
                   </AreaChart>
                 </ResponsiveContainer>
               </div>
@@ -610,16 +640,11 @@ export default function DashboardOverview({
               >
                 <Lock size={22} color="#64748B" />
                 <div style={{ fontWeight: 700, fontSize: 13.5, color: 'var(--text-primary)' }}>
-                  Financial Analytics Restricted
+                  Analytics Restricted
                 </div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', maxWidth: 320 }}>
-                  Income &amp; Expense revenue curves require Financial Metrics permission. Use the Orders tab to manage fulfillment.
+                  Revenue &amp; Orders analytics require Financial Metrics or Orders permission.
                 </div>
-                {canViewOrders && (
-                  <button type="button" className="btn-emerald" onClick={() => onNavigate('orders')}>
-                    Open Orders List
-                  </button>
-                )}
               </div>
             )}
           </div>

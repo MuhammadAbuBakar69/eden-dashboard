@@ -7,7 +7,7 @@ export const PERMISSIONS = [
   {
     key: 'view_financials',
     label: 'Financial Metrics & Analytics',
-    description: 'View revenue KPIs, income vs. expense curves, and price/revenue columns'
+    description: 'View revenue KPIs, revenue vs. orders curves, and price/revenue columns'
   },
   {
     key: 'view_transactions',
