@@ -93,7 +93,7 @@ export default function App() {
   const [brand, setBrand] = useState(() => loadBrandConfig());
   const [layout, setLayout] = useState(() => loadDashboardLayout());
   const [currency, setCurrency] = useState(() => loadCurrency());
-  const [apiConfig, setApiConfig] = useState(() => ({
+  const [apiConfig] = useState(() => ({
     ...loadApiConfig(),
     supabaseUrl: loadApiConfig().supabaseUrl || SUPABASE_URL,
     supabaseAnonKey: loadApiConfig().supabaseAnonKey || SUPABASE_ANON_KEY
@@ -859,11 +859,6 @@ export default function App() {
               onChangeCurrency={setCurrency}
               onResetLayout={() => setLayout(DEFAULT_LAYOUT)}
               currentUser={currentUser}
-              apiConfig={apiConfig}
-              onUpdateApiConfig={(nextCfg) => {
-                setApiConfig(nextCfg);
-                showToast('success', 'Supabase API configuration saved. Syncing...');
-              }}
             />
           );
         case 'help':
