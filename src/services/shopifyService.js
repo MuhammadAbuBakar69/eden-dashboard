@@ -114,11 +114,8 @@ export async function searchOrdersInSupabase({
     }
   }
 
-  if (province) {
-    req = req.ilike('full_address', `%${province}%`);
-  }
   if (city) {
-    req = req.ilike('customer_city', city);
+    req = req.ilike('customer_city', `%${city}%`);
   }
   if (payment === 'COD') {
     req = req.eq('financial_status', 'pending');
@@ -146,7 +143,13 @@ export async function searchOrdersInSupabase({
     }
     throw error;
   }
-  return data || [];
+  const rows = data || [];
+  if (province) {
+    return rows.filter(
+      (o) => detectPKProvince(o).toLowerCase() === province.toLowerCase()
+    );
+  }
+  return rows;
 }
 
 const URDU_CITY_MAP = {
@@ -201,20 +204,21 @@ const PROVINCE_CITY_LISTS = {
     'wah cantt', 'wah', 'taxila', 'dera ghazi khan', 'dg khan', 'jhang',
     'chiniot', 'hafizabad', 'kamoke', 'muridke', 'khanewal', 'vehari',
     'pakpattan', 'bhakkar', 'mianwali', 'khushab', 'narowal', 'toba tek singh',
-    'lodhran', 'layyah', 'rajanpur', 'muzaffargarh', 'bahawalnagar', 'wazirabad'
+    'lodhran', 'layyah', 'rajanpur', 'muzaffargarh', 'bahawalnagar', 'wazirabad',
+    'malakwal', 'kharian', 'lalamusa', 'burewala', 'arifwala', 'haroonabad'
   ],
   Sindh: [
     'karachi', 'hyderabad', 'sukkur', 'larkana', 'nawabshah', 'shaheed benazirabad',
     'mirpurkhas', 'jacobabad', 'thatta', 'badin', 'khairpur', 'dadu', 'shikarpur',
     'ghotki', 'sanghar', 'tando adam', 'tando allahyar', 'jamshoro', 'kandhkot',
-    'umerkot', 'tharparkar', 'matiari'
+    'umerkot', 'tharparkar', 'matiari', 'ubauro', 'daharki', 'rohri', 'moro'
   ],
   'Islamabad (ICT)': ['islamabad'],
   'Khyber Pakhtunkhwa': [
     'peshawar', 'abbottabad', 'mardan', 'swat', 'mingora', 'mansehra', 'kohat',
     'bannu', 'dera ismail khan', 'di khan', 'nowshera', 'haripur', 'swabi',
     'charsadda', 'chitral', 'dir', 'battagram', 'buner', 'shangla', 'hangu',
-    'karak', 'lakki marwat', 'tank', 'malakand'
+    'karak', 'lakki marwat', 'tank', 'malakand', 'takht bhai', 'risalpur'
   ],
   Balochistan: [
     'quetta', 'gwadar', 'turbat', 'khuzdar', 'sibi', 'chaman', 'zhob', 'hub',
@@ -272,14 +276,13 @@ export async function fetchProductionStoreData({
   const pEnd = endDate ? `${endDate}T23:59:59+05:00` : null;
   const isFiltered = Boolean(pStart || pEnd);
 
-  // Determine day span so we only run exact counts on short windows (<= 3 days)
+  // Determine day span; use exact count whenever date-filtered so counts reflect the selected dates accurately
   let daySpan = 999;
   if (startDate && endDate) {
     const diffMs = new Date(endDate).getTime() - new Date(startDate).getTime();
     daySpan = Math.max(1, Math.round(diffMs / 86400000) + 1);
   }
-  const countMode = isFiltered && daySpan <= 3 ? 'exact' : 'estimated';
-  const resolvedMaxOrders = maxOrders || (isFiltered && daySpan <= 3 ? 2000 : 1000);
+  const resolvedMaxOrders = maxOrders || (isFiltered ? 2000 : 1000);
 
   const applyBounds = (q) => {
     let next = q;
@@ -303,7 +306,7 @@ export async function fetchProductionStoreData({
     rangePromises.push(buildOrderRange(i * 1000, i * 1000 + 999));
   }
 
-  // Stage 1: Fast parallel fetch of counts (estimated on large sets), orders, items, and top customers
+  // Stage 1: Fast parallel fetch of counts (exact when date-filtered, estimated for full table)
   const [
     estOrdersRes,
     filteredCountRes,
@@ -314,7 +317,7 @@ export async function fetchProductionStoreData({
   ] = await Promise.all([
     client.from(ordersTable).select('id', { count: 'estimated', head: true }),
     isFiltered
-      ? applyBounds(client.from(ordersTable).select('id', { count: countMode, head: true }))
+      ? applyBounds(client.from(ordersTable).select('id', { count: 'exact', head: true }))
       : Promise.resolve({ count: null }),
     client.from(customersTable).select('customer_key', { count: 'estimated', head: true }),
     applyBounds(

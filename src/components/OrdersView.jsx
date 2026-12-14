@@ -11,9 +11,11 @@ import {
 } from 'lucide-react';
 import { hasPermission } from '../data/rbac';
 import {
+  detectPKProvince,
   formatCurrency,
   formatPKDate,
   getOrderFinancials,
+  normalizePKCity,
   searchOrdersInSupabase,
   toPKDateISO
 } from '../services/shopifyService';
@@ -56,17 +58,14 @@ export default function OrdersView({
   const activeSource = remoteResults !== null ? remoteResults : orders;
 
   const uniqueCities = useMemo(() => {
-    const map = new Map();
+    const set = new Set();
     activeSource.forEach((o) => {
-      if (o.customer_city) {
-        const clean = o.customer_city.trim();
-        if (clean) {
-          const title = clean.charAt(0).toUpperCase() + clean.slice(1).toLowerCase();
-          map.set(title.toLowerCase(), title);
-        }
+      const normalized = normalizePKCity(o.customer_city || o.shipping_address?.city);
+      if (normalized && normalized !== 'Other') {
+        set.add(normalized);
       }
     });
-    return Array.from(map.values()).sort();
+    return Array.from(set).sort();
   }, [activeSource]);
 
   const filteredOrders = useMemo(() => {
@@ -81,32 +80,40 @@ export default function OrdersView({
 
       if (q) {
         const cleanQ = q.replace(/^#/, '');
+        const normCity = normalizePKCity(o.customer_city || o.shipping_address?.city).toLowerCase();
         const match =
           String(o.order_number || '').toLowerCase().includes(cleanQ) ||
           (o.customer_name || '').toLowerCase().includes(q) ||
           (o.customer_phone || '').toLowerCase().includes(q) ||
           (o.products_summary || '').toLowerCase().includes(q) ||
-          (o.customer_city || '').toLowerCase().includes(q);
+          (o.customer_city || '').toLowerCase().includes(q) ||
+          normCity.includes(q);
         if (!match) return false;
       }
       if (provinceFilter) {
-        const prov = (o.shipping_address?.province || o.full_address || '').toLowerCase();
-        if (!prov.includes(provinceFilter.toLowerCase())) return false;
+        if (detectPKProvince(o) !== provinceFilter) return false;
       }
       if (cityFilter) {
-        if ((o.customer_city || '').trim().toLowerCase() !== cityFilter.toLowerCase()) return false;
+        const normCity = normalizePKCity(o.customer_city || o.shipping_address?.city);
+        if (normCity !== cityFilter) return false;
       }
       if (paymentFilter === 'COD' && o.financial_status !== 'pending') return false;
       if (paymentFilter === 'CC' && o.financial_status !== 'paid') return false;
+      if (paymentFilter === 'Cancelled' && o.financial_status !== 'cancelled' && o.financial_status !== 'voided') {
+        return false;
+      }
       if (fulfillmentFilter && (o.fulfillment_status || 'unfulfilled') !== fulfillmentFilter) return false;
       return true;
     });
   }, [activeSource, startDate, endDate, search, globalSearch, provinceFilter, cityFilter, paymentFilter, fulfillmentFilter]);
 
+  const maxPage = Math.max(0, Math.ceil(filteredOrders.length / PAGE_SIZE) - 1);
+  const safePage = Math.min(page, maxPage);
+
   const paginatedOrders = useMemo(() => {
-    const start = page * PAGE_SIZE;
+    const start = safePage * PAGE_SIZE;
     return filteredOrders.slice(start, start + PAGE_SIZE);
-  }, [filteredOrders, page]);
+  }, [filteredOrders, safePage]);
 
   const handleSearchAllSupabase = async () => {
     setSearchingRemote(true);
@@ -256,9 +263,10 @@ export default function OrdersView({
               <option value="">All Provinces</option>
               <option value="Punjab">Punjab</option>
               <option value="Sindh">Sindh</option>
-              <option value="Khyber">KPK</option>
+              <option value="Khyber Pakhtunkhwa">KPK</option>
+              <option value="Islamabad (ICT)">Islamabad</option>
               <option value="Balochistan">Balochistan</option>
-              <option value="Islamabad">Islamabad</option>
+              <option value="AJK & Gilgit-Baltistan">AJK &amp; GB</option>
             </select>
 
             <select
@@ -290,6 +298,7 @@ export default function OrdersView({
               <option value="">All Payments</option>
               <option value="COD">COD (Pending)</option>
               <option value="CC">CC / Online Paid</option>
+              <option value="Cancelled">Cancelled</option>
             </select>
 
             <select
@@ -451,8 +460,8 @@ export default function OrdersView({
           }}
         >
           <div>
-            Showing <strong>{filteredOrders.length === 0 ? 0 : page * PAGE_SIZE + 1}</strong> to{' '}
-            <strong>{Math.min((page + 1) * PAGE_SIZE, filteredOrders.length)}</strong> of{' '}
+            Showing <strong>{filteredOrders.length === 0 ? 0 : safePage * PAGE_SIZE + 1}</strong> to{' '}
+            <strong>{Math.min((safePage + 1) * PAGE_SIZE, filteredOrders.length)}</strong> of{' '}
             <strong>{filteredOrders.length}</strong> loaded orders
           </div>
 
@@ -470,16 +479,16 @@ export default function OrdersView({
             <button
               type="button"
               className="btn-outline"
-              disabled={page === 0}
-              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              disabled={safePage === 0}
+              onClick={() => setPage((p) => Math.max(0, Math.min(p, maxPage) - 1))}
             >
               <ChevronLeft size={14} /> Prev
             </button>
             <button
               type="button"
               className="btn-outline"
-              disabled={(page + 1) * PAGE_SIZE >= filteredOrders.length}
-              onClick={() => setPage((p) => p + 1)}
+              disabled={(safePage + 1) * PAGE_SIZE >= filteredOrders.length}
+              onClick={() => setPage((p) => Math.min(maxPage, p + 1))}
             >
               Next <ChevronRight size={14} />
             </button>

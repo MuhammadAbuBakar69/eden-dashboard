@@ -148,13 +148,17 @@ export default function App() {
   useEffect(() => saveAddedProducts(addedProducts), [addedProducts]);
   useEffect(() => saveOrderOverrides(orderOverrides), [orderOverrides]);
 
-  const orders = useMemo(
-    () =>
-      rawOrders.map((o) =>
-        orderOverrides[o.id] ? { ...o, ...orderOverrides[o.id] } : o
-      ),
-    [rawOrders, orderOverrides]
-  );
+  const orders = useMemo(() => {
+    return rawOrders
+      .filter((o) => {
+        if (!startDate && !endDate) return true;
+        const orderPK = o.created_at ? toPKDateISO(o.created_at) : '';
+        if (startDate && (!orderPK || orderPK < startDate)) return false;
+        if (endDate && (!orderPK || orderPK > endDate)) return false;
+        return true;
+      })
+      .map((o) => (orderOverrides[o.id] ? { ...o, ...orderOverrides[o.id] } : o));
+  }, [rawOrders, orderOverrides, startDate, endDate]);
 
   const products = useMemo(
     () => [...addedProducts, ...liveProducts],
@@ -453,9 +457,18 @@ export default function App() {
       try {
         const delta = await fetchLatestOrdersDelta({ startDate, endDate, apiConfig });
         if (delta.length > 0) {
+          const matchingDelta = delta.filter((row) => {
+            if (!startDate && !endDate) return true;
+            const rowPK = row.created_at ? toPKDateISO(row.created_at) : '';
+            if (startDate && (!rowPK || rowPK < startDate)) return false;
+            if (endDate && (!rowPK || rowPK > endDate)) return false;
+            return true;
+          });
+          if (matchingDelta.length === 0) return;
+
           setRawOrders((prev) => {
             const existingIds = new Set(prev.map((o) => o.id));
-            const fresh = delta.filter((o) => !existingIds.has(o.id));
+            const fresh = matchingDelta.filter((o) => !existingIds.has(o.id));
             if (fresh.length === 0) return prev;
             setStoreTotalOrders((c) => c + fresh.length);
             return [...fresh, ...prev];
