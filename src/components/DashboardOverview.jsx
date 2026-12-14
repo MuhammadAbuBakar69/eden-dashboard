@@ -118,6 +118,8 @@ export default function DashboardOverview({
   datePreset,
   startDate,
   endDate,
+  availableDateRange,
+  filteredCount,
   onApplyDatePreset,
   onSetStartDate,
   onSetEndDate,
@@ -1009,6 +1011,8 @@ export default function DashboardOverview({
         datePreset={datePreset}
         startDate={startDate}
         endDate={endDate}
+        availableDateRange={availableDateRange}
+        filteredCount={filteredCount}
         onApplyPreset={onApplyDatePreset}
         onStartDateChange={onSetStartDate}
         onEndDateChange={onSetEndDate}

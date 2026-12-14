@@ -31,6 +31,8 @@ export default function FinanceView({
   datePreset,
   startDate,
   endDate,
+  availableDateRange,
+  filteredCount,
   onApplyDatePreset,
   onSetStartDate,
   onSetEndDate,
@@ -133,6 +135,8 @@ export default function FinanceView({
         datePreset={datePreset}
         startDate={startDate}
         endDate={endDate}
+        availableDateRange={availableDateRange}
+        filteredCount={filteredCount}
         onApplyPreset={onApplyDatePreset}
         onStartDateChange={onSetStartDate}
         onEndDateChange={onSetEndDate}

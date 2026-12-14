@@ -49,7 +49,7 @@ export async function testSupabaseConnection() {
 }
 
 const ORDER_COLUMNS =
-  'id, order_number, total_price, currency, financial_status, fulfillment_status, customer_name, customer_email, customer_phone, customer_city, full_address, products_summary, line_items, shipping_address, created_at';
+  'id, order_number, total_price, currency, financial_status, fulfillment_status, customer_name, customer_email, customer_phone, customer_city, customer_province, full_address, products_summary, line_items, shipping_address, created_at';
 
 const PKT_TZ = 'Asia/Karachi';
 
@@ -231,7 +231,7 @@ const PROVINCE_CITY_LISTS = {
 };
 
 export function detectPKProvince(order) {
-  const rawProv = (order?.shipping_address?.province || '').trim();
+  const rawProv = (order?.customer_province || order?.shipping_address?.province || '').trim();
   const fullAddr = (order?.full_address || '').toLowerCase();
   const city = normalizePKCity(order?.customer_city || order?.shipping_address?.city || '').toLowerCase();
 
@@ -306,11 +306,13 @@ export async function fetchProductionStoreData({
     rangePromises.push(buildOrderRange(i * 1000, i * 1000 + 999));
   }
 
-  // Stage 1: Fast parallel fetch of counts (exact when date-filtered, estimated for full table)
+  // Stage 1: Fast parallel fetch of counts, date bounds, orders, items, and top customers
   const [
     estOrdersRes,
     filteredCountRes,
     estCustomersRes,
+    oldestOrderRes,
+    newestOrderRes,
     itemsRes,
     customersRes,
     ...pageResults
@@ -320,6 +322,8 @@ export async function fetchProductionStoreData({
       ? applyBounds(client.from(ordersTable).select('id', { count: 'exact', head: true }))
       : Promise.resolve({ count: null }),
     client.from(customersTable).select('customer_key', { count: 'estimated', head: true }),
+    client.from(ordersTable).select('created_at').order('id', { ascending: true }).limit(1),
+    client.from(ordersTable).select('created_at').order('id', { ascending: false }).limit(1),
     applyBounds(
       client
         .from(itemsTable)
@@ -339,6 +343,12 @@ export async function fetchProductionStoreData({
 
   const combinedOrders = pageResults.flatMap((res) => res.data || []);
   const resolvedStoreTotal = estOrdersRes.count ?? combinedOrders.length;
+  const minDatePK = oldestOrderRes.data?.[0]?.created_at
+    ? toPKDateISO(oldestOrderRes.data[0].created_at)
+    : '';
+  const maxDatePK = newestOrderRes.data?.[0]?.created_at
+    ? toPKDateISO(newestOrderRes.data[0].created_at)
+    : '';
 
   // Stage 2 (lightweight optional paid/cancelled counts only for short date windows; never blocks or fails)
   let paidCount = null;
@@ -368,6 +378,7 @@ export async function fetchProductionStoreData({
     paidOrdersCount: paidCount,
     cancelledOrdersCount: cancelledCount,
     totalCustomersCount: estCustomersRes.count ?? 0,
+    availableDateRange: { min: minDatePK, max: maxDatePK },
     orders: combinedOrders,
     items: itemsRes.data || [],
     customers: customersRes.data || []

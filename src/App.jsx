@@ -115,6 +115,7 @@ export default function App() {
   const [customers, setCustomers] = useState(FALLBACK_CUSTOMERS);
   const [storeTotalOrders, setStoreTotalOrders] = useState(0);
   const [filteredTotalOrders, setFilteredTotalOrders] = useState(0);
+  const [availableDateRange, setAvailableDateRange] = useState({ min: '', max: '' });
   const [summary, setSummary] = useState({
     total_orders: 0,
     net_revenue: 0,
@@ -230,6 +231,9 @@ export default function App() {
           res.storeTotalOrdersCount > prev || prev === 0 ? res.storeTotalOrdersCount : prev
         );
         setFilteredTotalOrders(res.filteredTotalOrdersCount);
+        if (res.availableDateRange?.min || res.availableDateRange?.max) {
+          setAvailableDateRange(res.availableDateRange);
+        }
         setRawOrders(res.orders);
 
         // Today & Yesterday KPIs in Pakistan Standard Time
@@ -777,6 +781,8 @@ export default function App() {
               datePreset={datePreset}
               startDate={startDate}
               endDate={endDate}
+              availableDateRange={availableDateRange}
+              filteredCount={filteredTotalOrders}
               onApplyDatePreset={applyDatePreset}
               onSetStartDate={(v) => {
                 setStartDate(v);
@@ -803,6 +809,8 @@ export default function App() {
               datePreset={datePreset}
               startDate={startDate}
               endDate={endDate}
+              availableDateRange={availableDateRange}
+              filteredCount={filteredTotalOrders}
               onApplyDatePreset={applyDatePreset}
               onSetStartDate={(v) => {
                 setStartDate(v);
@@ -831,6 +839,8 @@ export default function App() {
               datePreset={datePreset}
               startDate={startDate}
               endDate={endDate}
+              availableDateRange={availableDateRange}
+              filteredCount={filteredTotalOrders}
               onApplyDatePreset={applyDatePreset}
               onSetStartDate={(v) => {
                 setStartDate(v);

@@ -32,6 +32,7 @@ export default function OrdersView({
   datePreset,
   startDate,
   endDate,
+  availableDateRange,
   onApplyDatePreset,
   onSetStartDate,
   onSetEndDate,
@@ -198,6 +199,8 @@ export default function OrdersView({
         datePreset={datePreset}
         startDate={startDate}
         endDate={endDate}
+        availableDateRange={availableDateRange}
+        filteredCount={filteredTotalOrders}
         onApplyPreset={(p) => {
           setRemoteResults(null);
           onApplyDatePreset(p);
