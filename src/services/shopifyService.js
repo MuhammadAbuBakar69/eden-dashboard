@@ -29,10 +29,10 @@ export async function testSupabaseConnection() {
   const started = performance.now();
 
   const [ordersRes, custRes] = await Promise.all([
-    client.from(cfg.ordersTable || 'shopify_orders').select('id', { count: 'exact', head: true }),
+    client.from(cfg.ordersTable || 'shopify_orders').select('id', { count: 'estimated', head: true }),
     client
       .from(cfg.customersTable || 'shopify_customers')
-      .select('customer_key', { count: 'exact', head: true })
+      .select('customer_key', { count: 'estimated', head: true })
   ]);
 
   const latencyMs = Math.round(performance.now() - started);
@@ -136,7 +136,16 @@ export async function searchOrdersInSupabase({
   }
 
   const { data, error } = await req;
-  if (error) throw error;
+  if (error) {
+    // Retry bounded to recent 30 days if full-table search hits 3s Postgres statement timeout
+    if (error.code === '57014' && !startDate) {
+      const d30 = new Date(Date.now() - 30 * 86400000).toISOString();
+      const retryReq = req.gte('created_at', d30).limit(100);
+      const retryRes = await retryReq;
+      if (!retryRes.error) return retryRes.data || [];
+    }
+    throw error;
+  }
   return data || [];
 }
 
@@ -244,8 +253,8 @@ export function detectPKProvince(order) {
 }
 
 /**
- * Fast, timeout-free dashboard loader combining exact indexed table counts
- * with PKT (+05:00) date filtering and paginated order + item fetches.
+ * Fast, timeout-free dashboard loader using Postgres estimated counts for full-table
+ * totals (avoiding 3s statement timeouts on 30K+ rows) and bounded PKT (+05:00) queries.
  */
 export async function fetchProductionStoreData({
   startDate = '',
@@ -262,7 +271,15 @@ export async function fetchProductionStoreData({
   const pStart = startDate ? `${startDate}T00:00:00+05:00` : null;
   const pEnd = endDate ? `${endDate}T23:59:59+05:00` : null;
   const isFiltered = Boolean(pStart || pEnd);
-  const resolvedMaxOrders = maxOrders || (isFiltered ? 3000 : 2000);
+
+  // Determine day span so we only run exact counts on short windows (<= 3 days)
+  let daySpan = 999;
+  if (startDate && endDate) {
+    const diffMs = new Date(endDate).getTime() - new Date(startDate).getTime();
+    daySpan = Math.max(1, Math.round(diffMs / 86400000) + 1);
+  }
+  const countMode = isFiltered && daySpan <= 3 ? 'exact' : 'estimated';
+  const resolvedMaxOrders = maxOrders || (isFiltered && daySpan <= 3 ? 2000 : 1000);
 
   const applyBounds = (q) => {
     let next = q;
@@ -286,49 +303,27 @@ export async function fetchProductionStoreData({
     rangePromises.push(buildOrderRange(i * 1000, i * 1000 + 999));
   }
 
-  const itemsQuery1 = applyBounds(
-    client
-      .from(itemsTable)
-      .select('product_id, product_name, variant_name, quantity, price, total_price, created_at')
-      .order('id', { ascending: false })
-      .range(0, 999)
-  );
-  const itemsQuery2 = isFiltered
-    ? applyBounds(
-        client
-          .from(itemsTable)
-          .select('product_id, product_name, variant_name, quantity, price, total_price, created_at')
-          .order('id', { ascending: false })
-          .range(1000, 1999)
-      )
-    : Promise.resolve({ data: [] });
-
+  // Stage 1: Fast parallel fetch of counts (estimated on large sets), orders, items, and top customers
   const [
-    totalOrdersRes,
     estOrdersRes,
     filteredCountRes,
-    paidOrdersRes,
-    cancelledOrdersRes,
-    totalCustomersRes,
-    itemsRes1,
-    itemsRes2,
+    estCustomersRes,
+    itemsRes,
     customersRes,
     ...pageResults
   ] = await Promise.all([
-    client.from(ordersTable).select('id', { count: 'exact', head: true }),
     client.from(ordersTable).select('id', { count: 'estimated', head: true }),
     isFiltered
-      ? applyBounds(client.from(ordersTable).select('id', { count: 'exact', head: true }))
+      ? applyBounds(client.from(ordersTable).select('id', { count: countMode, head: true }))
       : Promise.resolve({ count: null }),
+    client.from(customersTable).select('customer_key', { count: 'estimated', head: true }),
     applyBounds(
-      client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'paid')
+      client
+        .from(itemsTable)
+        .select('product_id, product_name, variant_name, quantity, price, total_price, created_at')
+        .order('id', { ascending: false })
+        .limit(isFiltered ? 1000 : 600)
     ),
-    applyBounds(
-      client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'cancelled')
-    ),
-    client.from(customersTable).select('customer_key', { count: 'exact', head: true }),
-    itemsQuery1,
-    itemsQuery2,
     client
       .from(customersTable)
       .select('*')
@@ -340,21 +335,63 @@ export async function fetchProductionStoreData({
   if (pageResults[0]?.error) throw pageResults[0].error;
 
   const combinedOrders = pageResults.flatMap((res) => res.data || []);
-  const combinedItems = [...(itemsRes1.data || []), ...(itemsRes2.data || [])];
-  const resolvedStoreTotal = totalOrdersRes.count ?? estOrdersRes.count ?? combinedOrders.length;
+  const resolvedStoreTotal = estOrdersRes.count ?? combinedOrders.length;
+
+  // Stage 2 (lightweight optional paid/cancelled counts only for short date windows; never blocks or fails)
+  let paidCount = null;
+  let cancelledCount = null;
+  if (isFiltered && daySpan <= 3) {
+    try {
+      const [paidRes, cancelRes] = await Promise.all([
+        applyBounds(
+          client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'paid')
+        ),
+        applyBounds(
+          client.from(ordersTable).select('id', { count: 'exact', head: true }).eq('financial_status', 'cancelled')
+        )
+      ]);
+      if (!paidRes.error) paidCount = paidRes.count;
+      if (!cancelRes.error) cancelledCount = cancelRes.count;
+    } catch {
+      // Fall back to sample-derived counts below
+    }
+  }
 
   return {
     storeTotalOrdersCount: resolvedStoreTotal,
     filteredTotalOrdersCount: isFiltered
       ? filteredCountRes.count ?? combinedOrders.length
       : resolvedStoreTotal,
-    paidOrdersCount: paidOrdersRes.count ?? 0,
-    cancelledOrdersCount: cancelledOrdersRes.count ?? 0,
-    totalCustomersCount: totalCustomersRes.count ?? 0,
+    paidOrdersCount: paidCount,
+    cancelledOrdersCount: cancelledCount,
+    totalCustomersCount: estCustomersRes.count ?? 0,
     orders: combinedOrders,
-    items: combinedItems,
+    items: itemsRes.data || [],
     customers: customersRes.data || []
   };
+}
+
+/**
+ * Lightweight background sync fetching only the newest 250 orders so live
+ * dashboards stay current without risking statement timeouts.
+ */
+export async function fetchLatestOrdersDelta({ startDate = '', endDate = '', apiConfig } = {}) {
+  const cfg = apiConfig || loadApiConfig();
+  const client = getSupabaseClient();
+  const ordersTable = cfg.ordersTable || 'shopify_orders';
+
+  let q = client
+    .from(ordersTable)
+    .select(ORDER_COLUMNS)
+    .order('id', { ascending: false })
+    .limit(250);
+
+  if (startDate) q = q.gte('created_at', `${startDate}T00:00:00+05:00`);
+  if (endDate) q = q.lte('created_at', `${endDate}T23:59:59+05:00`);
+
+  const { data, error } = await q;
+  if (error) return [];
+  return data || [];
 }
 
 export function formatCurrency(num, currency = 'PKR', compact = false) {

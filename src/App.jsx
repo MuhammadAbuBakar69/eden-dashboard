@@ -32,6 +32,7 @@ import {
   FALLBACK_PRODUCTS,
   SUPABASE_ANON_KEY,
   SUPABASE_URL,
+  fetchLatestOrdersDelta,
   fetchProductionStoreData,
   getOrderFinancials,
   getSupabaseClient,
@@ -268,10 +269,13 @@ export default function App() {
         let sampleCodCount = 0;
         let sampleCcRev = 0;
         let sampleCcCount = 0;
+        let sampleCancelCount = 0;
 
         res.orders.forEach((r) => {
           const val = Number(r.total_price || 0);
-          if (r.financial_status !== 'cancelled' && r.financial_status !== 'voided') {
+          if (r.financial_status === 'cancelled' || r.financial_status === 'voided') {
+            sampleCancelCount++;
+          } else {
             sampleNetRev += val;
             sampleValidCount++;
           }
@@ -284,10 +288,19 @@ export default function App() {
           }
         });
 
+        const totalSample = Math.max(1, res.orders.length);
         const avgOrderValue = sampleValidCount > 0 ? sampleNetRev / sampleValidCount : 0;
         const exactCount = res.filteredTotalOrdersCount || res.orders.length;
-        const exactCcOrders = res.paidOrdersCount || sampleCcCount;
-        const exactCancelled = res.cancelledOrdersCount || 0;
+        const scaleFactor = exactCount > res.orders.length ? exactCount / totalSample : 1;
+
+        const exactCcOrders =
+          res.paidOrdersCount !== null && res.paidOrdersCount !== undefined
+            ? res.paidOrdersCount
+            : Math.round(sampleCcCount * scaleFactor);
+        const exactCancelled =
+          res.cancelledOrdersCount !== null && res.cancelledOrdersCount !== undefined
+            ? res.cancelledOrdersCount
+            : Math.round(sampleCancelCount * scaleFactor);
         const exactCodOrders = Math.max(0, exactCount - exactCcOrders - exactCancelled);
 
         const netRevenue =
@@ -436,9 +449,22 @@ export default function App() {
       )
       .subscribe();
 
-    const interval = setInterval(() => {
-      fetchDashboardData(true);
-    }, 20000);
+    const interval = setInterval(async () => {
+      try {
+        const delta = await fetchLatestOrdersDelta({ startDate, endDate, apiConfig });
+        if (delta.length > 0) {
+          setRawOrders((prev) => {
+            const existingIds = new Set(prev.map((o) => o.id));
+            const fresh = delta.filter((o) => !existingIds.has(o.id));
+            if (fresh.length === 0) return prev;
+            setStoreTotalOrders((c) => c + fresh.length);
+            return [...fresh, ...prev];
+          });
+        }
+      } catch {
+        // Silent background sync ignores transient network errors
+      }
+    }, 30000);
 
     return () => {
       clearTimeout(timer);
