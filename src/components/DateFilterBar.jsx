@@ -100,8 +100,6 @@ export default function DateFilterBar({
               type="date"
               aria-label="Filter start date"
               value={startDate}
-              min={availableDateRange?.min || undefined}
-              max={availableDateRange?.max || undefined}
               onChange={(e) => onStartDateChange(e.target.value)}
               style={{
                 border: 'none',
@@ -116,8 +114,6 @@ export default function DateFilterBar({
               type="date"
               aria-label="Filter end date"
               value={endDate}
-              min={availableDateRange?.min || undefined}
-              max={availableDateRange?.max || undefined}
               onChange={(e) => onEndDateChange(e.target.value)}
               style={{
                 border: 'none',

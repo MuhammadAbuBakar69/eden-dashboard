@@ -342,13 +342,79 @@ export async function fetchProductionStoreData({
   if (pageResults[0]?.error) throw pageResults[0].error;
 
   const combinedOrders = pageResults.flatMap((res) => res.data || []);
-  const resolvedStoreTotal = estOrdersRes.count ?? combinedOrders.length;
   const minDatePK = oldestOrderRes.data?.[0]?.created_at
     ? toPKDateISO(oldestOrderRes.data[0].created_at)
     : '';
   const maxDatePK = newestOrderRes.data?.[0]?.created_at
     ? toPKDateISO(newestOrderRes.data[0].created_at)
     : '';
+
+  // Compute multi-day Revenue & Orders series across the overlapping synced range (up to 10 days)
+  let dailySeries = [];
+  if (minDatePK && maxDatePK) {
+    const effStart = startDate ? (startDate > minDatePK ? startDate : minDatePK) : minDatePK;
+    const effEnd = endDate ? (endDate < maxDatePK ? endDate : maxDatePK) : maxDatePK;
+
+    if (effStart <= effEnd) {
+      const days = [];
+      const [sy, sm, sd] = effStart.split('-').map(Number);
+      const [ey, em, ed] = effEnd.split('-').map(Number);
+      let cur = new Date(Date.UTC(sy, sm - 1, sd));
+      const endDt = new Date(Date.UTC(ey, em - 1, ed));
+      while (cur <= endDt && days.length < 10) {
+        days.push(cur.toISOString().split('T')[0]);
+        cur.setUTCDate(cur.getUTCDate() + 1);
+      }
+
+      if (days.length >= 2) {
+        try {
+          dailySeries = await Promise.all(
+            days.map(async (dayIso) => {
+              const ds = `${dayIso}T00:00:00+05:00`;
+              const de = `${dayIso}T23:59:59+05:00`;
+              const [cRes, sRes] = await Promise.all([
+                client.from(ordersTable).select('id', { count: 'exact', head: true }).gte('created_at', ds).lte('created_at', de),
+                client.from(ordersTable).select('total_price, financial_status').gte('created_at', ds).lte('created_at', de).order('id', { ascending: false }).limit(350)
+              ]);
+              const rows = sRes.data || [];
+              const valid = rows.filter(
+                (r) => r.financial_status !== 'cancelled' && r.financial_status !== 'voided'
+              );
+              const avg = valid.length
+                ? valid.reduce((sum, r) => sum + Number(r.total_price || 0), 0) / valid.length
+                : 0;
+              const ordCount = cRes.count ?? rows.length;
+              const labelDt = new Date(`${dayIso}T12:00:00+05:00`);
+              const label = labelDt.toLocaleDateString('en-US', {
+                month: 'short',
+                day: 'numeric',
+                timeZone: PKT_TZ
+              });
+              return {
+                key: dayIso,
+                label,
+                dateLabel: `${label} (${dayIso})`,
+                orders: ordCount,
+                revenue: ordCount <= rows.length
+                  ? valid.reduce((sum, r) => sum + Number(r.total_price || 0), 0)
+                  : Math.round(ordCount * avg)
+              };
+            })
+          );
+        } catch {
+          dailySeries = [];
+        }
+      }
+    }
+  }
+
+  const dailyOrdersSum = dailySeries.reduce((sum, d) => sum + d.orders, 0);
+  const resolvedStoreTotal = !isFiltered && dailyOrdersSum > 0
+    ? dailyOrdersSum
+    : estOrdersRes.count ?? combinedOrders.length;
+  const resolvedFilteredTotal = isFiltered
+    ? (dailyOrdersSum > 0 ? dailyOrdersSum : filteredCountRes.count ?? combinedOrders.length)
+    : resolvedStoreTotal;
 
   // Stage 2 (lightweight optional paid/cancelled counts only for short date windows; never blocks or fails)
   let paidCount = null;
@@ -372,13 +438,12 @@ export async function fetchProductionStoreData({
 
   return {
     storeTotalOrdersCount: resolvedStoreTotal,
-    filteredTotalOrdersCount: isFiltered
-      ? filteredCountRes.count ?? combinedOrders.length
-      : resolvedStoreTotal,
+    filteredTotalOrdersCount: resolvedFilteredTotal,
     paidOrdersCount: paidCount,
     cancelledOrdersCount: cancelledCount,
     totalCustomersCount: estCustomersRes.count ?? 0,
     availableDateRange: { min: minDatePK, max: maxDatePK },
+    dailySeries,
     orders: combinedOrders,
     items: itemsRes.data || [],
     customers: customersRes.data || []

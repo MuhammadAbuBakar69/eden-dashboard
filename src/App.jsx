@@ -116,6 +116,7 @@ export default function App() {
   const [storeTotalOrders, setStoreTotalOrders] = useState(0);
   const [filteredTotalOrders, setFilteredTotalOrders] = useState(0);
   const [availableDateRange, setAvailableDateRange] = useState({ min: '', max: '' });
+  const [dailySeries, setDailySeries] = useState([]);
   const [summary, setSummary] = useState({
     total_orders: 0,
     net_revenue: 0,
@@ -206,10 +207,10 @@ export default function App() {
       setStartDate(yestPK);
       setEndDate(yestPK);
     } else if (preset === '7d') {
-      setStartDate(shiftPKDays(-7));
+      setStartDate(shiftPKDays(-6));
       setEndDate(todayPK);
     } else if (preset === '30d') {
-      setStartDate(shiftPKDays(-30));
+      setStartDate(shiftPKDays(-29));
       setEndDate(todayPK);
     }
   };
@@ -227,13 +228,12 @@ export default function App() {
         });
 
         setIsLiveSynced(true);
-        setStoreTotalOrders((prev) =>
-          res.storeTotalOrdersCount > prev || prev === 0 ? res.storeTotalOrdersCount : prev
-        );
+        setStoreTotalOrders(res.storeTotalOrdersCount);
         setFilteredTotalOrders(res.filteredTotalOrdersCount);
         if (res.availableDateRange?.min || res.availableDateRange?.max) {
           setAvailableDateRange(res.availableDateRange);
         }
+        setDailySeries(res.dailySeries || []);
         setRawOrders(res.orders);
 
         // Today & Yesterday KPIs in Pakistan Standard Time
@@ -311,8 +311,11 @@ export default function App() {
             : Math.round(sampleCancelCount * scaleFactor);
         const exactCodOrders = Math.max(0, exactCount - exactCcOrders - exactCancelled);
 
+        const dailyRevSum = (res.dailySeries || []).reduce((sum, d) => sum + Number(d.revenue || 0), 0);
         const netRevenue =
-          exactCount <= res.orders.length
+          dailyRevSum > 0
+            ? dailyRevSum
+            : exactCount <= res.orders.length
             ? sampleNetRev
             : Math.round((exactCount - exactCancelled) * avgOrderValue);
         const codRevenue =
@@ -490,8 +493,12 @@ export default function App() {
     };
   }, [fetchDashboardData, apiConfig, startDate, endDate]);
 
-  // Analytics Curve Data from Live Orders (Revenue + Orders count in PKT)
+  // Analytics Curve Data: use exact multi-day dailySeries when spanning >=2 days, otherwise hourly PKT buckets
   const analyticsData = useMemo(() => {
+    if (dailySeries.length >= 2) {
+      return dailySeries;
+    }
+
     const byDay = {};
     orders.forEach((o) => {
       if (!o.created_at) return;
@@ -555,7 +562,7 @@ export default function App() {
     }
 
     return FALLBACK_ANALYTICS_YEAR;
-  }, [orders]);
+  }, [orders, dailySeries]);
 
   // Actions
   const handleAddProduct = (prod) => {
